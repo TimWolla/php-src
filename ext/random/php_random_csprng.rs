@@ -15,21 +15,25 @@
 
 //! Inline functions of php_random_csprng.h.
 
-use core::ffi::c_void;
+use crate::csprng::{self, CsprngError};
+use core::mem::MaybeUninit;
 use zend::*;
 
-pub unsafe fn php_random_bytes_throw(bytes: *mut c_void, size: usize) -> zend_result {
-	php_random_bytes(bytes, size, true)
+/// All of `bytes` is initialized on success.
+pub fn php_random_bytes_throw(bytes: &mut [MaybeUninit<u8>]) -> ZResult<()> {
+	csprng::bytes_ex(bytes).map_err(CsprngError::throw)
 }
 
-pub unsafe fn php_random_bytes_silent(bytes: *mut c_void, size: usize) -> zend_result {
-	php_random_bytes(bytes, size, false)
+/// php_random_bytes_silent() for a single value.
+pub fn php_random_value_silent<T: Pod>() -> Result<T, CsprngError> {
+	csprng::value()
 }
 
-pub unsafe fn php_random_int_throw(
-	min: zend_long,
-	max: zend_long,
-	result: *mut zend_long,
-) -> zend_result {
-	php_random_int(min, max, result, true)
+/// php_random_bytes_throw() for a single value.
+pub fn php_random_value_throw<T: Pod>() -> ZResult<T> {
+	csprng::value().map_err(CsprngError::throw)
+}
+
+pub fn php_random_int_throw(min: zend_long, max: zend_long) -> ZResult<zend_long> {
+	csprng::int(min, max).map_err(CsprngError::throw)
 }

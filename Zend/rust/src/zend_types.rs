@@ -11,9 +11,7 @@
 */
 
 use crate::*;
-use core::ffi::c_char;
 
-pub const SIZEOF_ZEND_LONG: usize = size_of::<zend_long>();
 pub const ZEND_ULONG_MAX: zend_ulong = zend_ulong::MAX;
 
 /* Reference counting. The header is always the first member of a refcounted struct. */
@@ -56,11 +54,6 @@ pub unsafe fn GC_MAY_LEAK<T>(p: *const T) -> bool {
 /* Reading zvals */
 
 #[inline(always)]
-pub unsafe fn Z_TYPE_INFO_P(z: *const zval) -> u32 {
-	(*z).u1.type_info
-}
-
-#[inline(always)]
 pub unsafe fn Z_TYPE_P(z: *const zval) -> u32 {
 	(*z).u1.v.type_ as u32
 }
@@ -88,16 +81,6 @@ pub unsafe fn Z_DVAL_P(z: *const zval) -> f64 {
 #[inline(always)]
 pub unsafe fn Z_STR_P(z: *const zval) -> *mut zend_string {
 	(*z).value.str_
-}
-
-#[inline(always)]
-pub unsafe fn Z_STRVAL_P(z: *const zval) -> *mut c_char {
-	ZSTR_VAL(Z_STR_P(z))
-}
-
-#[inline(always)]
-pub unsafe fn Z_STRLEN_P(z: *const zval) -> usize {
-	ZSTR_LEN(Z_STR_P(z))
 }
 
 #[inline(always)]
@@ -153,22 +136,6 @@ pub unsafe fn ZVAL_STR(z: *mut zval, s: *mut zend_string) {
 }
 
 #[inline(always)]
-pub unsafe fn ZVAL_NEW_STR(z: *mut zval, s: *mut zend_string) {
-	(*z).value.str_ = s;
-	(*z).u1.type_info = IS_STRING_EX;
-}
-
-#[inline(always)]
-pub unsafe fn ZVAL_STR_COPY(z: *mut zval, s: *mut zend_string) {
-	ZVAL_STR(z, zend_string_copy(s));
-}
-
-#[inline(always)]
-pub unsafe fn ZVAL_STRINGL(z: *mut zval, s: *const c_char, l: usize) {
-	ZVAL_NEW_STR(z, zend_string_init(s, l, false));
-}
-
-#[inline(always)]
 pub unsafe fn ZVAL_ARR(z: *mut zval, a: *mut zend_array) {
 	(*z).value.arr = a;
 	(*z).u1.type_info = IS_ARRAY_EX;
@@ -184,12 +151,4 @@ pub unsafe fn ZVAL_EMPTY_ARRAY(z: *mut zval) {
 pub unsafe fn ZVAL_COPY_VALUE(z: *mut zval, v: *const zval) {
 	(*z).value = (*v).value;
 	(*z).u1.type_info = (*v).u1.type_info;
-}
-
-#[inline(always)]
-pub unsafe fn ZVAL_COPY(z: *mut zval, v: *const zval) {
-	ZVAL_COPY_VALUE(z, v);
-	if (Z_TYPE_INFO_P(v) & Z_TYPE_FLAGS_MASK) != 0 {
-		GC_ADDREF((*v).value.counted);
-	}
 }

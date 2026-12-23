@@ -63,31 +63,6 @@ pub unsafe fn zend_string_alloc(len: usize, persistent: bool) -> *mut zend_strin
 	ret
 }
 
-/// Only the non-persistent variant with l == 0 is required so far.
-#[inline(always)]
-pub unsafe fn zend_string_safe_alloc(n: usize, m: usize) -> *mut zend_string {
-	let header = ZEND_MM_ALIGNED_SIZE(core::mem::offset_of!(zend_string, val) + 1);
-	let ret: *mut zend_string = safe_emalloc!(n, m, header).cast();
-
-	init_header(ret, n * m, false);
-
-	ret
-}
-
-#[inline(always)]
-pub unsafe fn zend_string_init(
-	str: *const c_char,
-	len: usize,
-	persistent: bool,
-) -> *mut zend_string {
-	let ret = zend_string_alloc(len, persistent);
-
-	core::ptr::copy_nonoverlapping(str, ZSTR_VAL(ret), len);
-	*ZSTR_VAL(ret).add(len) = 0;
-
-	ret
-}
-
 #[inline(always)]
 pub unsafe fn zend_string_copy(s: *mut zend_string) -> *mut zend_string {
 	if !ZSTR_IS_INTERNED(s) {

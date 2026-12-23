@@ -17,7 +17,9 @@
    +----------------------------------------------------------------------+
 */
 
-use zend::*;
+use crate::php_random::Engine;
+use crate::random::range64;
+use zend::{assert_matches_header, php_random_algo_with_state};
 
 /* This file implements the γ-section algorithm as published in:
  *
@@ -37,15 +39,23 @@ const fn fabs(x: f64) -> f64 {
 	x.abs()
 }
 
-unsafe fn gamma_low(x: f64) -> f64 {
+fn nextafter(from: f64, to: f64) -> f64 {
+	unsafe { zend::nextafter(from, to) }
+}
+
+fn ceil(x: f64) -> f64 {
+	unsafe { zend::ceil(x) }
+}
+
+fn gamma_low(x: f64) -> f64 {
 	x - nextafter(x, -DBL_MAX)
 }
 
-unsafe fn gamma_high(x: f64) -> f64 {
+fn gamma_high(x: f64) -> f64 {
 	nextafter(x, DBL_MAX) - x
 }
 
-unsafe fn gamma_max(x: f64, y: f64) -> f64 {
+fn gamma_max(x: f64, y: f64) -> f64 {
 	if fabs(x) > fabs(y) { gamma_high(x) } else { gamma_low(y) }
 }
 
@@ -54,7 +64,7 @@ fn splitint64(v: u64) -> (f64, f64) {
 	((v >> 2) as f64, (v & 0x3) as f64)
 }
 
-unsafe fn ceilint(a: f64, b: f64, g: f64) -> u64 {
+fn ceilint(a: f64, b: f64, g: f64) -> u64 {
 	let s = b / g - a / g;
 	let e: f64;
 
@@ -72,19 +82,7 @@ unsafe fn ceilint(a: f64, b: f64, g: f64) -> u64 {
 	if s != si { si as u64 } else { (si as u64).wrapping_add((e > 0.0) as u64) }
 }
 
-assert_matches_header!(
-	php_random_gammasection_closed_open,
-	php_random_gammasection_closed_closed,
-	php_random_gammasection_open_closed,
-	php_random_gammasection_open_open,
-);
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn php_random_gammasection_closed_open(
-	engine: php_random_algo_with_state,
-	min: f64,
-	max: f64,
-) -> f64 {
+pub fn closed_open(engine: Engine, min: f64, max: f64) -> f64 {
 	let g = gamma_max(min, max);
 	let hi = ceilint(min, max, g);
 
@@ -92,7 +90,7 @@ pub unsafe extern "C" fn php_random_gammasection_closed_open(
 		return f64::NAN;
 	}
 
-	let k = 1 + php_random_range64(engine, hi - 1); /* [1, hi] */
+	let k = 1 + range64(engine, hi - 1); /* [1, hi] */
 
 	if fabs(min) <= fabs(max) {
 		if k == hi {
@@ -109,12 +107,7 @@ pub unsafe extern "C" fn php_random_gammasection_closed_open(
 	}
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn php_random_gammasection_closed_closed(
-	engine: php_random_algo_with_state,
-	min: f64,
-	max: f64,
-) -> f64 {
+pub fn closed_closed(engine: Engine, min: f64, max: f64) -> f64 {
 	let g = gamma_max(min, max);
 	let hi = ceilint(min, max, g);
 
@@ -122,7 +115,7 @@ pub unsafe extern "C" fn php_random_gammasection_closed_closed(
 		return f64::NAN;
 	}
 
-	let k = php_random_range64(engine, hi); /* [0, hi] */
+	let k = range64(engine, hi); /* [0, hi] */
 
 	if fabs(min) <= fabs(max) {
 		if k == hi {
@@ -143,12 +136,7 @@ pub unsafe extern "C" fn php_random_gammasection_closed_closed(
 	}
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn php_random_gammasection_open_closed(
-	engine: php_random_algo_with_state,
-	min: f64,
-	max: f64,
-) -> f64 {
+pub fn open_closed(engine: Engine, min: f64, max: f64) -> f64 {
 	let g = gamma_max(min, max);
 	let hi = ceilint(min, max, g);
 
@@ -156,7 +144,7 @@ pub unsafe extern "C" fn php_random_gammasection_open_closed(
 		return f64::NAN;
 	}
 
-	let k = php_random_range64(engine, hi - 1); /* [0, hi - 1] */
+	let k = range64(engine, hi - 1); /* [0, hi - 1] */
 
 	if fabs(min) <= fabs(max) {
 		let (k_hi, k_lo) = splitint64(k);
@@ -173,12 +161,7 @@ pub unsafe extern "C" fn php_random_gammasection_open_closed(
 	}
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn php_random_gammasection_open_open(
-	engine: php_random_algo_with_state,
-	min: f64,
-	max: f64,
-) -> f64 {
+pub fn open_open(engine: Engine, min: f64, max: f64) -> f64 {
 	let g = gamma_max(min, max);
 	let hi = ceilint(min, max, g);
 
@@ -186,7 +169,7 @@ pub unsafe extern "C" fn php_random_gammasection_open_open(
 		return f64::NAN;
 	}
 
-	let k = 1 + php_random_range64(engine, hi - 2); /* [1, hi - 1] */
+	let k = 1 + range64(engine, hi - 2); /* [1, hi - 1] */
 
 	if fabs(min) <= fabs(max) {
 		let (k_hi, k_lo) = splitint64(k);
@@ -197,4 +180,29 @@ pub unsafe extern "C" fn php_random_gammasection_open_open(
 
 		P2 * (min * M2 + k_hi * g) + k_lo * g
 	}
+}
+
+/* The C API */
+
+assert_matches_header!(
+	php_random_gammasection_closed_open,
+	php_random_gammasection_closed_closed,
+	php_random_gammasection_open_closed,
+	php_random_gammasection_open_open,
+);
+
+macro_rules! export {
+	($($name:ident => $function:ident),* $(,)?) => { $(
+		#[unsafe(no_mangle)]
+		pub unsafe extern "C" fn $name(engine: php_random_algo_with_state, min: f64, max: f64) -> f64 {
+			$function(unsafe { Engine::from_raw(engine) }, min, max)
+		}
+	)* };
+}
+
+export! {
+	php_random_gammasection_closed_open => closed_open,
+	php_random_gammasection_closed_closed => closed_closed,
+	php_random_gammasection_open_closed => open_closed,
+	php_random_gammasection_open_open => open_open,
 }

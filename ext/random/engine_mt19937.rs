@@ -76,15 +76,15 @@
 
 use crate::php_random::*;
 use crate::php_random_csprng::*;
-use core::ffi::c_void;
-use core::ptr::null_mut;
+use crate::random::generate_fallback_seed;
+use zend::php_random_status_state_mt19937 as Mt19937;
 use zend::*;
 
 const N: usize = 624; /* length of state vector */
 const M: usize = 397; /* a period parameter */
 
 /* Fails to compile if N does not match the length of the state vector in php_random.h. */
-const _: fn(&php_random_status_state_mt19937) -> &[u32; N] = |s| &s.state;
+const _: fn(&Mt19937) -> &[u32; N] = |s| &s.state;
 
 /// mask all but highest   bit of u
 #[inline(always)]
@@ -116,7 +116,7 @@ const fn twist_php(m: u32, u: u32, v: u32) -> u32 {
 	m ^ (mixBits(u, v) >> 1) ^ (loBit(u).wrapping_neg() & 0x9908b0df)
 }
 
-fn mt19937_reload(state: &mut php_random_status_state_mt19937) {
+fn mt19937_reload(state: &mut Mt19937) {
 	let p = &mut state.state;
 
 	if state.mode == MT_RAND_MT19937 {
@@ -140,18 +140,7 @@ fn mt19937_reload(state: &mut php_random_status_state_mt19937) {
 	state.count = 0;
 }
 
-assert_matches_header!(
-	php_random_mt19937_seed32,
-	php_random_mt19937_seed_default,
-);
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn php_random_mt19937_seed32(
-	state: *mut php_random_status_state_mt19937,
-	seed: u32,
-) {
-	let state = &mut *state;
-
+pub fn seed32(state: &mut Mt19937, seed: u32) {
 	/* Initialize generator state with seed
 	   See Knuth TAOCP Vol 2, 3rd Ed, p.106 for multiplier.
 	   In previous versions, most significant bits (MSBs) of the seed affect
@@ -168,280 +157,235 @@ pub unsafe extern "C" fn php_random_mt19937_seed32(
 	mt19937_reload(state);
 }
 
-unsafe extern "C" fn generate(state: *mut c_void) -> php_random_result {
-	let s = &mut *state.cast::<php_random_status_state_mt19937>();
+/* SAFETY: The state consists of integers and ALGO is defined for it below. */
+unsafe impl Algo for Mt19937 {
+	const ALGO: &'static php_random_algo = &php_random_algo_mt19937;
 
-	if s.count >= N as u32 {
-		mt19937_reload(s);
-	}
-
-	let mut s1 = s.state[s.count as usize];
-	s.count += 1;
-	s1 ^= s1 >> 11;
-	s1 ^= (s1 << 7) & 0x9d2c5680;
-	s1 ^= (s1 << 15) & 0xefc60000;
-
-	php_random_result {
-		size: size_of::<u32>(),
-		result: (s1 ^ (s1 >> 18)) as u64,
-	}
-}
-
-unsafe extern "C" fn range(state: *mut c_void, min: zend_long, max: zend_long) -> zend_long {
-	php_random_range(
-		php_random_algo_with_state {
-			algo: &raw const php_random_algo_mt19937,
-			state,
-		},
-		min,
-		max,
-	)
-}
-
-unsafe extern "C" fn serialize(state: *mut c_void, data: *mut HashTable) -> bool {
-	let s = state.cast::<php_random_status_state_mt19937>();
-	let mut t = zval_uninit();
-
-	for i in 0..N {
-		ZVAL_STR(&mut t, php_random_bin2hex_le((&raw const (*s).state[i]).cast(), size_of::<u32>()));
-		zend_hash_next_index_insert(data, &mut t);
-	}
-	ZVAL_LONG(&mut t, (*s).count as zend_long);
-	zend_hash_next_index_insert(data, &mut t);
-	ZVAL_LONG(&mut t, (*s).mode as zend_long);
-	zend_hash_next_index_insert(data, &mut t);
-
-	true
-}
-
-unsafe extern "C" fn unserialize(state: *mut c_void, data: *mut HashTable) -> bool {
-	let s = state.cast::<php_random_status_state_mt19937>();
-	let mut t: *mut zval;
-
-	/* Verify the expected number of elements, this implicitly ensures that no additional elements are present. */
-	if zend_hash_num_elements(data) != (N + 2) as u32 {
-		return false;
-	}
-
-	for i in 0..N {
-		t = zend_hash_index_find(data, i as zend_ulong);
-		if t.is_null() || Z_TYPE_P(t) != IS_STRING || Z_STRLEN_P(t) != (2 * size_of::<u32>()) {
-			return false;
+	#[inline(always)]
+	fn generate(&mut self) -> php_random_result {
+		if self.count >= N as u32 {
+			mt19937_reload(self);
 		}
-		if !php_random_hex2bin_le(Z_STR_P(t), (&raw mut (*s).state[i]).cast()) {
-			return false;
+
+		let mut s1 = self.state[self.count as usize];
+		self.count += 1;
+		s1 ^= s1 >> 11;
+		s1 ^= (s1 << 7) & 0x9d2c5680;
+		s1 ^= (s1 << 15) & 0xefc60000;
+
+		php_random_result {
+			size: size_of::<u32>(),
+			result: (s1 ^ (s1 >> 18)) as u64,
 		}
 	}
-	t = zend_hash_index_find(data, N as zend_ulong);
-	if t.is_null() || Z_TYPE_P(t) != IS_LONG {
-		return false;
-	}
-	(*s).count = Z_LVAL_P(t) as u32;
-	if (*s).count > N as u32 {
-		return false;
+}
+
+impl SerializableAlgo for Mt19937 {
+	fn serialize(&self, data: &mut ZArrMut) -> bool {
+		for i in 0..N {
+			data.push(bin2hex_le(&self.state[i]));
+		}
+		data.push(self.count as zend_long);
+		data.push(self.mode as zend_long);
+
+		true
 	}
 
-	t = zend_hash_index_find(data, N as zend_ulong + 1);
-	if t.is_null() || Z_TYPE_P(t) != IS_LONG {
-		return false;
-	}
-	(*s).mode = Z_LVAL_P(t) as php_random_mt19937_mode;
-	if (*s).mode != MT_RAND_MT19937 && (*s).mode != MT_RAND_PHP {
-		return false;
-	}
+	fn unserialize(&mut self, data: ZArr) -> bool {
+		/* Verify the expected number of elements, this implicitly ensures that no additional elements are present. */
+		if data.len() != (N + 2) as u32 {
+			return false;
+		}
 
-	true
+		for i in 0..N {
+			let Some(t) = data.get_str(i as zend_ulong) else {
+				return false;
+			};
+			if !hex2bin_le(t, &mut self.state[i]) {
+				return false;
+			}
+		}
+		let Some(t) = data.get_long(N as zend_ulong) else {
+			return false;
+		};
+		self.count = t as u32;
+		if self.count > N as u32 {
+			return false;
+		}
+
+		let Some(t) = data.get_long(N as zend_ulong + 1) else {
+			return false;
+		};
+		self.mode = t as php_random_mt19937_mode;
+		if self.mode != MT_RAND_MT19937 && self.mode != MT_RAND_PHP {
+			return false;
+		}
+
+		true
+	}
 }
 
 #[unsafe(no_mangle)]
-pub static php_random_algo_mt19937: php_random_algo = php_random_algo {
-	state_size: size_of::<php_random_status_state_mt19937>(),
-	generate: Some(generate),
-	range: Some(range),
-	serialize: Some(serialize),
-	unserialize: Some(unserialize),
-};
+pub static php_random_algo_mt19937: php_random_algo = php_random_algo_serializable_for::<Mt19937>();
 
 /* {{{ php_random_mt19937_seed_default */
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn php_random_mt19937_seed_default(
-	state: *mut php_random_status_state_mt19937,
-) {
-	let mut seed: u32 = 0;
+pub fn seed_default(state: &mut Mt19937) {
+	let seed: u32 = php_random_value_silent().unwrap_or_else(|_| generate_fallback_seed() as u32);
 
-	if php_random_bytes_silent((&raw mut seed).cast(), size_of_val(&seed)) == FAILURE {
-		seed = php_random_generate_fallback_seed() as u32;
-	}
-
-	php_random_mt19937_seed32(state, seed);
+	seed32(state, seed);
 }
 /* }}} */
 
 /* {{{ Random\Engine\Mt19937::__construct() */
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn zim_Random_Engine_Mt19937___construct(
-	execute_data: *mut zend_execute_data,
-	_return_value: *mut zval,
-) {
-	let engine = (*Z_RANDOM_ENGINE_P(ZEND_THIS(execute_data))).engine;
-	let state: *mut php_random_status_state_mt19937 = engine.state.cast();
-	let mut seed: zend_long = 0;
-	let mut mode = MT_RAND_MT19937 as zend_long;
-	let mut seed_is_null = true;
+PHP_METHOD! {
+	fn zim_Random_Engine_Mt19937___construct(this: EngineThis<Mt19937>, args: Args) -> () {
+		let mut seed: Option<zend_long> = None;
+		let mut mode = MT_RAND_MT19937 as zend_long;
 
-	ZEND_PARSE_PARAMETERS!(execute_data, 0, 2, {
-		Z_PARAM_OPTIONAL();
-		Z_PARAM_LONG_OR_NULL(&mut seed, &mut seed_is_null);
-		Z_PARAM_LONG(&mut mode);
-	});
+		PARSE_ARGS!(args, 0, 2, {
+			Z_PARAM_OPTIONAL();
+			Z_PARAM_LONG_OR_NULL(&mut seed);
+			Z_PARAM_LONG(&mut mode);
+		})?;
 
-	const MODE_MT19937: zend_long = MT_RAND_MT19937 as zend_long;
-	const MODE_PHP: zend_long = MT_RAND_PHP as zend_long;
-	match mode {
-		MODE_MT19937 => {
-			(*state).mode = MT_RAND_MT19937;
-		}
-		MODE_PHP => {
-			zend_error(E_DEPRECATED as i32, c"The MT_RAND_PHP variant of Mt19937 is deprecated".as_ptr());
-			(*state).mode = MT_RAND_PHP;
-		}
-		_ => {
-			zend_argument_value_error(2, c"must be either MT_RAND_MT19937 or MT_RAND_PHP".as_ptr());
-			RETURN_THROWS!();
-		}
+		const MODE_MT19937: zend_long = MT_RAND_MT19937 as zend_long;
+		const MODE_PHP: zend_long = MT_RAND_PHP as zend_long;
+		let mode = match mode {
+			MODE_MT19937 => MT_RAND_MT19937,
+			MODE_PHP => {
+				/* Might run userland code, thus needs to happen before obtaining the state. */
+				deprecated(c"The MT_RAND_PHP variant of Mt19937 is deprecated");
+				MT_RAND_PHP
+			}
+			_ => return Err(argument_value_error(2, c"must be either MT_RAND_MT19937 or MT_RAND_PHP")),
+		};
+
+		let state = this.state();
+		state.mode = mode;
+
+		let seed = match seed {
+			Some(seed) => seed,
+			/* MT19937 has a very large state, uses CSPRNG for seeding only */
+			None => php_random_value_throw()
+				.map_err(|_| throw_exception(RandomException(), c"Failed to generate a random seed", 0))?,
+		};
+
+		seed32(state, seed as u32);
+
+		Ok(())
 	}
-
-	if seed_is_null {
-		/* MT19937 has a very large state, uses CSPRNG for seeding only */
-		if php_random_bytes_throw((&raw mut seed).cast(), size_of_val(&seed)) == FAILURE {
-			zend_throw_exception(random_ce_Random_RandomException, c"Failed to generate a random seed".as_ptr(), 0);
-			RETURN_THROWS!();
-		}
-	}
-
-	php_random_mt19937_seed32(state, seed as u32);
 }
 /* }}} */
 
 /* {{{ Random\Engine\Mt19937::generate() */
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn zim_Random_Engine_Mt19937_generate(
-	execute_data: *mut zend_execute_data,
-	return_value: *mut zval,
-) {
-	let engine = (*Z_RANDOM_ENGINE_P(ZEND_THIS(execute_data))).engine;
+PHP_METHOD! {
+	fn zim_Random_Engine_Mt19937_generate(this: AnyEngineThis, args: Args) -> ZString {
+		args.none()?;
 
-	ZEND_PARSE_PARAMETERS_NONE!(execute_data);
+		let generated = this.engine().generate()?;
 
-	let generated = algo_generate(engine);
-	if !EG!(exception).is_null() {
-		RETURN_THROWS!();
+		let mut bytes = ZStringBuilder::new(generated.size);
+
+		/* Endianness safe copy */
+		for i in 0..generated.size {
+			bytes.push([((generated.result >> (i * 8)) & 0xff) as u8]);
+		}
+
+		Ok(bytes.finish())
 	}
-
-	let bytes = zend_string_alloc(generated.size, false);
-
-	/* Endianness safe copy */
-	for i in 0..generated.size {
-		*ZSTR_VAL(bytes).add(i) = ((generated.result >> (i * 8)) & 0xff) as _;
-	}
-	*ZSTR_VAL(bytes).add(generated.size) = 0;
-
-	RETURN_STR!(return_value, bytes);
 }
 /* }}} */
 
 /* {{{ Random\Engine\Mt19937::__serialize() */
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn zim_Random_Engine_Mt19937___serialize(
-	execute_data: *mut zend_execute_data,
-	return_value: *mut zval,
-) {
-	let engine = Z_RANDOM_ENGINE_P(ZEND_THIS(execute_data));
-	let mut t = zval_uninit();
+PHP_METHOD! {
+	fn zim_Random_Engine_Mt19937___serialize(this: AnyEngineThis, args: Args) -> ZArray {
+		args.none()?;
 
-	ZEND_PARSE_PARAMETERS_NONE!(execute_data);
+		let mut retval = ZArray::new();
 
-	array_init(return_value);
+		/* members */
+		retval.as_mut().push(ZVal::empty_array());
 
-	/* members */
-	ZVAL_EMPTY_ARRAY(&mut t);
-	zend_hash_next_index_insert(Z_ARRVAL_P(return_value), &mut t);
+		/* state */
+		let mut t = ZArray::new();
+		if this.engine().serialize(&mut t) != Some(true) {
+			return Err(throw_exception(ClassEntry::Exception(), c"Engine serialize failed", 0));
+		}
+		retval.as_mut().push(t);
 
-	/* state */
-	array_init(&mut t);
-	zend_hash_next_index_insert(Z_ARRVAL_P(return_value), &mut t);
-	if !((*(*engine).engine.algo).serialize.unwrap_unchecked())((*engine).engine.state, Z_ARRVAL_P(&t)) {
-		zend_throw_exception(null_mut(), c"Engine serialize failed".as_ptr(), 0);
-		RETURN_THROWS!();
+		Ok(retval)
 	}
 }
 /* }}} */
 
 /* {{{ Random\Engine\Mt19937::__unserialize() */
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn zim_Random_Engine_Mt19937___unserialize(
-	execute_data: *mut zend_execute_data,
-	_return_value: *mut zval,
-) {
-	let engine = Z_RANDOM_ENGINE_P(ZEND_THIS(execute_data));
-	let mut d: *mut HashTable = null_mut();
-	let mut t: *mut zval;
+PHP_METHOD! {
+	fn zim_Random_Engine_Mt19937___unserialize(this: AnyEngineThis, args: Args) -> () {
+		let mut d = ZArr::default();
 
-	ZEND_PARSE_PARAMETERS!(execute_data, 1, 1, {
-		Z_PARAM_ARRAY_HT(&mut d);
-	});
+		PARSE_ARGS!(args, 1, 1, {
+			Z_PARAM_ARRAY(&mut d);
+		})?;
 
-	/* Verify the expected number of elements, this implicitly ensures that no additional elements are present. */
-	if zend_hash_num_elements(d) != 2 {
-		zend_throw_exception_ex(null_mut(), 0, c"Invalid serialization data for %pS object".as_ptr(), (*(*engine).std.ce).name);
-		RETURN_THROWS!();
-	}
+		/* Verify the expected number of elements, this implicitly ensures that no additional elements are present. */
+		if d.len() != 2 {
+			return Err(this.throw_invalid_serialization_data());
+		}
 
-	/* members */
-	t = zend_hash_index_find(d, 0);
-	if t.is_null() || Z_TYPE_P(t) != IS_ARRAY {
-		zend_throw_exception_ex(null_mut(), 0, c"Invalid serialization data for %pS object".as_ptr(), (*(*engine).std.ce).name);
-		RETURN_THROWS!();
-	}
-	object_properties_load(&raw mut (*engine).std, Z_ARRVAL_P(t));
-	if !EG!(exception).is_null() {
-		zend_throw_exception_ex(null_mut(), 0, c"Invalid serialization data for %pS object".as_ptr(), (*(*engine).std.ce).name);
-		RETURN_THROWS!();
-	}
+		/* members */
+		let Some(t) = d.get_array(0) else {
+			return Err(this.throw_invalid_serialization_data());
+		};
+		if this.std().load_properties(t).is_err() {
+			return Err(this.throw_invalid_serialization_data());
+		}
 
-	/* state */
-	t = zend_hash_index_find(d, 1);
-	if t.is_null() || Z_TYPE_P(t) != IS_ARRAY {
-		zend_throw_exception_ex(null_mut(), 0, c"Invalid serialization data for %pS object".as_ptr(), (*(*engine).std.ce).name);
-		RETURN_THROWS!();
-	}
-	if !((*(*engine).engine.algo).unserialize.unwrap_unchecked())((*engine).engine.state, Z_ARRVAL_P(t)) {
-		zend_throw_exception_ex(null_mut(), 0, c"Invalid serialization data for %pS object".as_ptr(), (*(*engine).std.ce).name);
-		RETURN_THROWS!();
+		/* state */
+		let Some(t) = d.get_array(1) else {
+			return Err(this.throw_invalid_serialization_data());
+		};
+		if !this.engine().unserialize(t) {
+			return Err(this.throw_invalid_serialization_data());
+		}
+
+		Ok(())
 	}
 }
 /* }}} */
 
 /* {{{ Random\Engine\Mt19937::__debugInfo() */
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn zim_Random_Engine_Mt19937___debugInfo(
-	execute_data: *mut zend_execute_data,
-	return_value: *mut zval,
-) {
-	let engine = Z_RANDOM_ENGINE_P(ZEND_THIS(execute_data));
-	let mut t = zval_uninit();
+PHP_METHOD! {
+	fn zim_Random_Engine_Mt19937___debugInfo(this: AnyEngineThis, args: Args) -> ZArray {
+		args.none()?;
 
-	ZEND_PARSE_PARAMETERS_NONE!(execute_data);
+		let mut retval = this.std().dup_properties();
 
-	ZVAL_ARR(return_value, zend_array_dup(zend_std_get_properties_ex(&raw mut (*engine).std)));
-
-	if let Some(serialize) = (*(*engine).engine.algo).serialize {
-		array_init(&mut t);
-		zend_hash_str_add(Z_ARRVAL_P(return_value), c"__states".as_ptr(), c"__states".count_bytes(), &mut t);
-		if !serialize((*engine).engine.state, Z_ARRVAL_P(&t)) {
-			zend_throw_exception(null_mut(), c"Engine serialize failed".as_ptr(), 0);
-			RETURN_THROWS!();
+		let mut t = ZArray::new();
+		if let Some(success) = this.engine().serialize(&mut t) {
+			if !success {
+				return Err(throw_exception(ClassEntry::Exception(), c"Engine serialize failed", 0));
+			}
+			retval.as_mut().add(c"__states", t);
 		}
+
+		Ok(retval)
 	}
 }
 /* }}} */
+
+/* The C API */
+
+assert_matches_header!(
+	php_random_mt19937_seed32,
+	php_random_mt19937_seed_default,
+);
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn php_random_mt19937_seed32(state: *mut Mt19937, seed: u32) {
+	seed32(unsafe { &mut *state }, seed);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn php_random_mt19937_seed_default(state: *mut Mt19937) {
+	seed_default(unsafe { &mut *state });
+}

@@ -22,9 +22,10 @@
 //! # `zend_bailout()`
 //!
 //! Any call into the engine might `longjmp()` across the calling Rust frames, for example
-//! when hitting the `memory_limit`. Destructors of values in these frames do not run. Do
-//! not hold a value that needs `Drop` across a call into the engine; memory allocated with
-//! `emalloc!()` is reclaimed by ZendMM at the end of the request, just like in C.
+//! when hitting the `memory_limit`. Destructors of values in these frames do not run. Only
+//! hold a value that needs `Drop` across a call into the engine if skipping the destructor
+//! is harmless. This is the case for memory allocated with `emalloc!()`: It is reclaimed by
+//! ZendMM at the end of the request, just like in C.
 #![no_std]
 #![allow(non_camel_case_types, non_snake_case, non_upper_case_globals)]
 #![allow(unsafe_op_in_unsafe_fn)]
@@ -37,6 +38,7 @@ mod bindings {
 }
 
 mod panic;
+mod safe;
 mod zend_API;
 mod zend_alloc;
 mod zend_globals_macros;
@@ -48,6 +50,7 @@ mod zend_string_h;
 mod zend_types;
 
 pub use bindings::*;
+pub use safe::*;
 pub use zend_API::*;
 pub use zend_objects_API::*;
 pub use zend_string_h::*;

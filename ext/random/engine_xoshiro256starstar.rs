@@ -17,8 +17,7 @@
 
 use crate::php_random::*;
 use crate::php_random_csprng::*;
-use core::ffi::c_void;
-use core::ptr::null_mut;
+use zend::php_random_status_state_xoshiro256starstar as Xoshiro256StarStar;
 use zend::*;
 
 #[inline(always)]
@@ -38,7 +37,7 @@ const fn rotl(x: u64, k: u32) -> u64 {
 }
 
 #[inline(always)]
-fn generate_state(s: &mut php_random_status_state_xoshiro256starstar) -> u64 {
+fn generate_state(s: &mut Xoshiro256StarStar) -> u64 {
 	let r = rotl(s.state[1].wrapping_mul(5), 7).wrapping_mul(9);
 	let t = s.state[1] << 17;
 
@@ -54,7 +53,7 @@ fn generate_state(s: &mut php_random_status_state_xoshiro256starstar) -> u64 {
 	r
 }
 
-fn jump(state: &mut php_random_status_state_xoshiro256starstar, jmp: &[u64; 4]) {
+fn jump(state: &mut Xoshiro256StarStar, jmp: &[u64; 4]) {
 	let (mut s0, mut s1, mut s2, mut s3) = (0u64, 0u64, 0u64, 0u64);
 
 	for i in 0..4 {
@@ -76,6 +75,149 @@ fn jump(state: &mut php_random_status_state_xoshiro256starstar, jmp: &[u64; 4]) 
 	state.state[3] = s3;
 }
 
+const JUMP: [u64; 4] = [0x180ec6d33cfd0aba, 0xd5a61266f0c9392c, 0xa9582618e03fc9aa, 0x39abdc4529b1661c];
+const JUMP_LONG: [u64; 4] = [0x76e15d3efefdcbbf, 0xc5004e441c522fb3, 0x77710069854ee241, 0x39109bb02acbe635];
+
+pub fn seed256(state: &mut Xoshiro256StarStar, s: [u64; 4]) {
+	state.state = s;
+}
+
+fn seed64(state: &mut Xoshiro256StarStar, mut seed: u64) {
+	let mut s: [u64; 4] = [0; 4];
+
+	s[0] = splitmix64(&mut seed);
+	s[1] = splitmix64(&mut seed);
+	s[2] = splitmix64(&mut seed);
+	s[3] = splitmix64(&mut seed);
+
+	seed256(state, s);
+}
+
+/* SAFETY: The state is an array of integers and ALGO is defined for it below. */
+unsafe impl Algo for Xoshiro256StarStar {
+	const ALGO: &'static php_random_algo = &php_random_algo_xoshiro256starstar;
+
+	#[inline(always)]
+	fn generate(&mut self) -> php_random_result {
+		php_random_result {
+			size: size_of::<u64>(),
+			result: generate_state(self),
+		}
+	}
+}
+
+impl SerializableAlgo for Xoshiro256StarStar {
+	fn serialize(&self, data: &mut ZArrMut) -> bool {
+		for i in 0..4 {
+			data.push(bin2hex_le(&self.state[i]));
+		}
+
+		true
+	}
+
+	fn unserialize(&mut self, data: ZArr) -> bool {
+		/* Verify the expected number of elements, this implicitly ensures that no additional elements are present. */
+		if data.len() != 4 {
+			return false;
+		}
+
+		for i in 0..4 {
+			let Some(t) = data.get_str(i as zend_ulong) else {
+				return false;
+			};
+			if !hex2bin_le(t, &mut self.state[i]) {
+				return false;
+			}
+		}
+
+		self.state != [0; 4]
+	}
+}
+
+#[unsafe(no_mangle)]
+pub static php_random_algo_xoshiro256starstar: php_random_algo = php_random_algo_serializable_for::<Xoshiro256StarStar>();
+
+/* {{{ Random\Engine\Xoshiro256StarStar::jump() */
+PHP_METHOD! {
+	fn zim_Random_Engine_Xoshiro256StarStar_jump(this: EngineThis<Xoshiro256StarStar>, args: Args) -> () {
+		args.none()?;
+
+		jump(this.state(), &JUMP);
+
+		Ok(())
+	}
+}
+/* }}} */
+
+/* {{{ Random\Engine\Xoshiro256StarStar::jumpLong() */
+PHP_METHOD! {
+	fn zim_Random_Engine_Xoshiro256StarStar_jumpLong(this: EngineThis<Xoshiro256StarStar>, args: Args) -> () {
+		args.none()?;
+
+		jump(this.state(), &JUMP_LONG);
+
+		Ok(())
+	}
+}
+/* }}} */
+
+/* {{{ Random\Engine\Xoshiro256StarStar::__construct */
+PHP_METHOD! {
+	fn zim_Random_Engine_Xoshiro256StarStar___construct(this: EngineThis<Xoshiro256StarStar>, args: Args) -> () {
+		let mut seed = None;
+
+		PARSE_ARGS!(args, 0, 1, {
+			Z_PARAM_OPTIONAL();
+			Z_PARAM_STR_OR_LONG_OR_NULL(&mut seed);
+		})?;
+
+		let state = this.state();
+
+		match seed {
+			None => {
+				let mut t: [u64; 4];
+
+				loop {
+					t = php_random_value_throw()
+						.map_err(|_| throw_exception(RandomException(), c"Failed to generate a random seed", 0))?;
+					if t != [0; 4] {
+						break;
+					}
+				}
+
+				seed256(state, t);
+			}
+			Some(StrOrLong::Str(str_seed)) => {
+				/* char (byte: 8 bit) * 32 = 256 bits */
+				let Ok(bytes) = <&[u8; 32]>::try_from(str_seed.as_bytes()) else {
+					return Err(argument_value_error(1, c"must be a 32 byte (256 bit) string"));
+				};
+
+				let mut t: [u64; 4] = [0; 4];
+
+				/* Endianness safe copy */
+				for i in 0..4 {
+					for j in 0..8 {
+						t[i] += (bytes[(i * 8) + j] as u64) << (j * 8);
+					}
+				}
+
+				if t == [0; 4] {
+					return Err(argument_value_error(1, c"must not consist entirely of NUL bytes"));
+				}
+
+				seed256(state, t);
+			}
+			Some(StrOrLong::Long(int_seed)) => seed64(state, int_seed as u64),
+		}
+
+		Ok(())
+	}
+}
+/* }}} */
+
+/* The C API */
+
 assert_matches_header!(
 	php_random_xoshiro256starstar_seed256,
 	php_random_xoshiro256starstar_seed64,
@@ -85,201 +227,26 @@ assert_matches_header!(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn php_random_xoshiro256starstar_seed256(
-	state: *mut php_random_status_state_xoshiro256starstar,
+	state: *mut Xoshiro256StarStar,
 	s0: u64,
 	s1: u64,
 	s2: u64,
 	s3: u64,
 ) {
-	(*state).state[0] = s0;
-	(*state).state[1] = s1;
-	(*state).state[2] = s2;
-	(*state).state[3] = s3;
+	seed256(unsafe { &mut *state }, [s0, s1, s2, s3]);
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn php_random_xoshiro256starstar_seed64(
-	state: *mut php_random_status_state_xoshiro256starstar,
-	mut seed: u64,
-) {
-	let mut s: [u64; 4] = [0; 4];
-
-	s[0] = splitmix64(&mut seed);
-	s[1] = splitmix64(&mut seed);
-	s[2] = splitmix64(&mut seed);
-	s[3] = splitmix64(&mut seed);
-
-	php_random_xoshiro256starstar_seed256(state, s[0], s[1], s[2], s[3]);
-}
-
-unsafe extern "C" fn generate(state: *mut c_void) -> php_random_result {
-	php_random_result {
-		size: size_of::<u64>(),
-		result: generate_state(&mut *state.cast()),
-	}
-}
-
-unsafe extern "C" fn range(state: *mut c_void, min: zend_long, max: zend_long) -> zend_long {
-	php_random_range(
-		php_random_algo_with_state {
-			algo: &raw const php_random_algo_xoshiro256starstar,
-			state,
-		},
-		min,
-		max,
-	)
-}
-
-unsafe extern "C" fn serialize(state: *mut c_void, data: *mut HashTable) -> bool {
-	let s = state.cast::<php_random_status_state_xoshiro256starstar>();
-	let mut t = zval_uninit();
-
-	for i in 0..4 {
-		ZVAL_STR(&mut t, php_random_bin2hex_le((&raw const (*s).state[i]).cast(), size_of::<u64>()));
-		zend_hash_next_index_insert(data, &mut t);
-	}
-
-	true
-}
-
-unsafe extern "C" fn unserialize(state: *mut c_void, data: *mut HashTable) -> bool {
-	let s = state.cast::<php_random_status_state_xoshiro256starstar>();
-
-	/* Verify the expected number of elements, this implicitly ensures that no additional elements are present. */
-	if zend_hash_num_elements(data) != 4 {
-		return false;
-	}
-
-	for i in 0..4 {
-		let t = zend_hash_index_find(data, i as zend_ulong);
-		if t.is_null() || Z_TYPE_P(t) != IS_STRING || Z_STRLEN_P(t) != (2 * size_of::<u64>()) {
-			return false;
-		}
-		if !php_random_hex2bin_le(Z_STR_P(t), (&raw mut (*s).state[i]).cast()) {
-			return false;
-		}
-	}
-
-	if (*s).state[0] == 0 && (*s).state[1] == 0 && (*s).state[2] == 0 && (*s).state[3] == 0 {
-		return false;
-	}
-
-	true
+pub unsafe extern "C" fn php_random_xoshiro256starstar_seed64(state: *mut Xoshiro256StarStar, seed: u64) {
+	seed64(unsafe { &mut *state }, seed);
 }
 
 #[unsafe(no_mangle)]
-pub static php_random_algo_xoshiro256starstar: php_random_algo = php_random_algo {
-	state_size: size_of::<php_random_status_state_xoshiro256starstar>(),
-	generate: Some(generate),
-	range: Some(range),
-	serialize: Some(serialize),
-	unserialize: Some(unserialize),
-};
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn php_random_xoshiro256starstar_jump(
-	state: *mut php_random_status_state_xoshiro256starstar,
-) {
-	static jmp: [u64; 4] = [0x180ec6d33cfd0aba, 0xd5a61266f0c9392c, 0xa9582618e03fc9aa, 0x39abdc4529b1661c];
-	jump(&mut *state, &jmp);
+pub unsafe extern "C" fn php_random_xoshiro256starstar_jump(state: *mut Xoshiro256StarStar) {
+	jump(unsafe { &mut *state }, &JUMP);
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn php_random_xoshiro256starstar_jump_long(
-	state: *mut php_random_status_state_xoshiro256starstar,
-) {
-	static jmp: [u64; 4] = [0x76e15d3efefdcbbf, 0xc5004e441c522fb3, 0x77710069854ee241, 0x39109bb02acbe635];
-	jump(&mut *state, &jmp);
+pub unsafe extern "C" fn php_random_xoshiro256starstar_jump_long(state: *mut Xoshiro256StarStar) {
+	jump(unsafe { &mut *state }, &JUMP_LONG);
 }
-
-/* {{{ Random\Engine\Xoshiro256StarStar::jump() */
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn zim_Random_Engine_Xoshiro256StarStar_jump(
-	execute_data: *mut zend_execute_data,
-	_return_value: *mut zval,
-) {
-	let engine = (*Z_RANDOM_ENGINE_P(ZEND_THIS(execute_data))).engine;
-	let state: *mut php_random_status_state_xoshiro256starstar = engine.state.cast();
-
-	ZEND_PARSE_PARAMETERS_NONE!(execute_data);
-
-	php_random_xoshiro256starstar_jump(state);
-}
-/* }}} */
-
-/* {{{ Random\Engine\Xoshiro256StarStar::jumpLong() */
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn zim_Random_Engine_Xoshiro256StarStar_jumpLong(
-	execute_data: *mut zend_execute_data,
-	_return_value: *mut zval,
-) {
-	let engine = (*Z_RANDOM_ENGINE_P(ZEND_THIS(execute_data))).engine;
-	let state: *mut php_random_status_state_xoshiro256starstar = engine.state.cast();
-
-	ZEND_PARSE_PARAMETERS_NONE!(execute_data);
-
-	php_random_xoshiro256starstar_jump_long(state);
-}
-/* }}} */
-
-/* {{{ Random\Engine\Xoshiro256StarStar::__construct */
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn zim_Random_Engine_Xoshiro256StarStar___construct(
-	execute_data: *mut zend_execute_data,
-	_return_value: *mut zval,
-) {
-	let engine = (*Z_RANDOM_ENGINE_P(ZEND_THIS(execute_data))).engine;
-	let state: *mut php_random_status_state_xoshiro256starstar = engine.state.cast();
-	let mut str_seed: *mut zend_string = null_mut();
-	let mut int_seed: zend_long = 0;
-	let mut seed_is_null = true;
-
-	ZEND_PARSE_PARAMETERS!(execute_data, 0, 1, {
-		Z_PARAM_OPTIONAL();
-		Z_PARAM_STR_OR_LONG_OR_NULL(&mut str_seed, &mut int_seed, &mut seed_is_null);
-	});
-
-	if seed_is_null {
-		let mut t: [u64; 4] = [0; 4];
-
-		loop {
-			if php_random_bytes_throw((&raw mut t).cast(), size_of_val(&t)) == FAILURE {
-				zend_throw_exception(random_ce_Random_RandomException, c"Failed to generate a random seed".as_ptr(), 0);
-				RETURN_THROWS!();
-			}
-			if !(t[0] == 0 && t[1] == 0 && t[2] == 0 && t[3] == 0) {
-				break;
-			}
-		}
-
-		php_random_xoshiro256starstar_seed256(state, t[0], t[1], t[2], t[3]);
-	} else {
-		if !str_seed.is_null() {
-			/* char (byte: 8 bit) * 32 = 256 bits */
-			if ZSTR_LEN(str_seed) == 32 {
-				let mut t: [u64; 4] = [0; 4];
-
-				/* Endianness safe copy */
-				for i in 0..4 {
-					t[i] = 0;
-					for j in 0..8 {
-						t[i] += (*ZSTR_VAL(str_seed).add((i * 8) + j) as u8 as u64) << (j * 8);
-					}
-				}
-
-				if t[0] == 0 && t[1] == 0 && t[2] == 0 && t[3] == 0 {
-					zend_argument_value_error(1, c"must not consist entirely of NUL bytes".as_ptr());
-					RETURN_THROWS!();
-				}
-
-				php_random_xoshiro256starstar_seed256(state, t[0], t[1], t[2], t[3]);
-			} else {
-				zend_argument_value_error(1, c"must be a 32 byte (256 bit) string".as_ptr());
-				RETURN_THROWS!();
-			}
-		} else {
-			php_random_xoshiro256starstar_seed64(state, int_seed as u64);
-		}
-	}
-}
-/* }}} */

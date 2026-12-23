@@ -13,34 +13,30 @@
    +----------------------------------------------------------------------+
 */
 
+use crate::php_random::*;
 use crate::php_random_csprng::*;
-use core::ffi::c_void;
 use zend::*;
 
-unsafe extern "C" fn generate(_state: *mut c_void) -> php_random_result {
-	let mut r: zend_ulong = 0;
+/// The engine does not have any state.
+pub struct Secure;
 
-	php_random_bytes_throw((&raw mut r).cast(), size_of_val(&r));
+/* SAFETY: ALGO is defined for it below. */
+unsafe impl Algo for Secure {
+	const ALGO: &'static php_random_algo = &php_random_algo_secure;
 
-	php_random_result {
-		size: size_of::<zend_ulong>(),
-		result: r as u64,
+	fn generate(&mut self) -> php_random_result {
+		let r: zend_ulong = php_random_value_throw().unwrap_or(0);
+
+		php_random_result {
+			size: size_of::<zend_ulong>(),
+			result: r as u64,
+		}
+	}
+
+	fn range(_engine: Engine, min: zend_long, max: zend_long) -> zend_long {
+		php_random_int_throw(min, max).unwrap_or(0)
 	}
 }
 
-unsafe extern "C" fn range(_state: *mut c_void, min: zend_long, max: zend_long) -> zend_long {
-	let mut result: zend_long = 0;
-
-	php_random_int_throw(min, max, &mut result);
-
-	result
-}
-
 #[unsafe(no_mangle)]
-pub static php_random_algo_secure: php_random_algo = php_random_algo {
-	state_size: 0,
-	generate: Some(generate),
-	range: Some(range),
-	serialize: None,
-	unserialize: None,
-};
+pub static php_random_algo_secure: php_random_algo = php_random_algo_for::<Secure>();

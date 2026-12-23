@@ -18,44 +18,7 @@ pub use crate::zend_globals_macros::executor_globals as EG_ptr;
 #[cfg(zts)]
 pub use crate::zend_globals_macros::TSRMG_BULK;
 
-/* Return values. "return_value" is passed explicitly, because macros are hygienic. */
-
-#[macro_export]
-macro_rules! RETURN_LONG {
-	($return_value:ident, $l:expr) => {{ $crate::ZVAL_LONG($return_value, $l); return; }};
-}
-
-#[macro_export]
-macro_rules! RETURN_DOUBLE {
-	($return_value:ident, $d:expr) => {{ $crate::ZVAL_DOUBLE($return_value, $d); return; }};
-}
-
-#[macro_export]
-macro_rules! RETURN_STR {
-	($return_value:ident, $s:expr) => {{ $crate::ZVAL_STR($return_value, $s); return; }};
-}
-
-#[macro_export]
-macro_rules! RETURN_NEW_STR {
-	($return_value:ident, $s:expr) => {{ $crate::ZVAL_NEW_STR($return_value, $s); return; }};
-}
-
-#[macro_export]
-macro_rules! RETURN_STR_COPY {
-	($return_value:ident, $s:expr) => {{ $crate::ZVAL_STR_COPY($return_value, $s); return; }};
-}
-
-#[macro_export]
-macro_rules! RETURN_THROWS {
-	() => {{ $crate::ZEND_ASSERT!(!$crate::EG!(exception).is_null()); return; }};
-}
-
 /* Helpers */
-
-#[inline(always)]
-pub unsafe fn array_init(z: *mut zval) {
-	ZVAL_ARR(z, _zend_new_array_0());
-}
 
 #[inline(always)]
 pub unsafe fn ZEND_THIS(execute_data: *mut zend_execute_data) -> *mut zval {
@@ -90,12 +53,6 @@ pub unsafe fn zend_call_known_instance_method_with_0_params(
 	retval_ptr: *mut zval,
 ) {
 	zend_call_known_function_ex(func, this_ptr, (*this_ptr).ce, retval_ptr, 0, null_mut(), null_mut(), 0);
-}
-
-/// The exported function is a wrapper around the inline function in C.
-#[inline(always)]
-pub unsafe fn zend_std_get_properties_ex(object: *mut zend_object) -> *mut HashTable {
-	zend_std_get_properties(object)
 }
 
 #[inline(always)]
@@ -345,32 +302,6 @@ impl ZendParseParameters {
 		}
 		self.check(parsed, Z_EXPECTED_CLASS)
 	}
-}
-
-/// ZEND_PARSE_PARAMETERS_START() to ZEND_PARSE_PARAMETERS_END(). Returns from the calling
-/// function on failure.
-#[macro_export]
-macro_rules! ZEND_PARSE_PARAMETERS {
-	($execute_data:ident, $min:expr, $max:expr, {
-		$( $z_param:ident($($arg:expr),*); )*
-	}) => {
-		let mut zpp = $crate::ZendParseParameters::start($execute_data, $min, $max);
-		'zpp: {
-			if !zpp.check_count() { break 'zpp; }
-			$( if !zpp.$z_param($($arg),*) { break 'zpp; } )*
-		}
-		if !zpp.end() { return; }
-	};
-}
-
-#[macro_export]
-macro_rules! ZEND_PARSE_PARAMETERS_NONE {
-	($execute_data:ident) => {
-		if $crate::ZEND_NUM_ARGS($execute_data) != 0 {
-			$crate::zend_wrong_parameters_none_error();
-			return;
-		}
-	};
 }
 
 #[inline(always)]

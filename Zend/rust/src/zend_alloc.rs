@@ -35,13 +35,6 @@ macro_rules! emalloc {
 }
 
 #[macro_export]
-macro_rules! safe_emalloc {
-	($nmemb:expr, $size:expr, $offset:expr) => {
-		$crate::zend_mm_call!(_safe_emalloc($nmemb, $size, $offset))
-	};
-}
-
-#[macro_export]
 macro_rules! efree {
 	($ptr:expr) => { $crate::zend_mm_call!(_efree(($ptr).cast())) };
 }
