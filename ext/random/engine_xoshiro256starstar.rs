@@ -15,9 +15,10 @@
    +----------------------------------------------------------------------+
 */
 
+use crate::bindings::*;
 use crate::csprng;
 use crate::php_random::*;
-use zend::php_random_status_state_xoshiro256starstar as Xoshiro256StarStar;
+use crate::bindings::php_random_status_state_xoshiro256starstar as Xoshiro256StarStar;
 use zend::*;
 fn splitmix64(seed: &mut u64) -> u64 {
 	*seed = seed.wrapping_add(0x9e3779b97f4a7c15);

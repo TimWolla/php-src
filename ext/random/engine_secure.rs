@@ -13,6 +13,7 @@
    +----------------------------------------------------------------------+
 */
 
+use crate::bindings::*;
 use crate::csprng::{self, CsprngError};
 use crate::php_random::*;
 use zend::*;

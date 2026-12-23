@@ -1,0 +1,4 @@
+--blocklist-file .*/(Zend|TSRM|main|main/streams)/[^/]*
+--allowlist-function php_info_print_table_(start|row|end)
+--allowlist-function is(alnum|alpha|cntrl|digit|lower|graph|print|punct|space|upper|xdigit)|__ctype_b_loc
+--allowlist-var _IS(alnum|alpha|cntrl|digit|lower|graph|print|punct|space|upper|xdigit)

@@ -1,0 +1,28 @@
+# The parts of PHP that are written in Rust, see --enable-rust. This is not usable on its
+# own: Cargo is called by the Makefile, which provides the bindings to the C headers.
+[workspace]
+resolver = "3"
+members = ["Zend/rust", "ext/ctype", "ext/random"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.85"
+license = "BSD-3-Clause"
+publish = false
+
+[workspace.dependencies]
+zend = { path = "Zend/rust" }
+
+[workspace.lints.rust]
+# "zts" and "zend_debug" are passed in by the PHP build system.
+unexpected_cfgs = { level = "deny", check-cfg = ['cfg(zts)', 'cfg(zend_debug)'] }
+
+# There is no unwinder: PHP is C, a panic calls abort().
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+debug = true

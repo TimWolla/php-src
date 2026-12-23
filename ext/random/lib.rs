@@ -24,6 +24,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![allow(clippy::missing_safety_doc)]
 
+zend::include_bindings!("random");
+
 mod csprng;
 mod engine_mt19937;
 mod engine_pcgoneseq128xslrr64;

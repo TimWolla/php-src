@@ -74,10 +74,11 @@
 	SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
+use crate::bindings::*;
 use crate::csprng;
 use crate::php_random::*;
 use crate::random::generate_fallback_seed;
-use zend::php_random_status_state_mt19937 as Mt19937;
+use crate::bindings::php_random_status_state_mt19937 as Mt19937;
 use zend::*;
 
 const N: usize = 624; /* length of state vector */

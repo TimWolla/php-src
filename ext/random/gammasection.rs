@@ -17,9 +17,10 @@
    +----------------------------------------------------------------------+
 */
 
+use crate::bindings::{self, php_random_algo_with_state};
 use crate::php_random::Engine;
 use crate::random::range64;
-use zend::{assert_matches_header, php_random_algo_with_state};
+use zend::assert_matches_header;
 
 /* This file implements the γ-section algorithm as published in:
  *
@@ -32,11 +33,11 @@ use zend::{assert_matches_header, php_random_algo_with_state};
 const P2: f64 = 4.0;
 const M2: f64 = 0.25;
 fn nextafter(from: f64, to: f64) -> f64 {
-	unsafe { zend::nextafter(from, to) }
+	unsafe { bindings::nextafter(from, to) }
 }
 
 fn ceil(x: f64) -> f64 {
-	unsafe { zend::ceil(x) }
+	unsafe { bindings::ceil(x) }
 }
 
 fn gamma_low(x: f64) -> f64 {

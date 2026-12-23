@@ -22,6 +22,14 @@ impl Write for Stderr {
 	}
 }
 
+/// The precompiled "core" library that is distributed with rustc supports unwinding and
+/// references this symbol, which is provided by "std" otherwise. There is no unwinding in PHP,
+/// thus it is never called.
+#[unsafe(no_mangle)]
+extern "C" fn rust_eh_personality() {
+	unsafe { crate::abort() }
+}
+
 /// A Rust panic is a bug in PHP. Treat it like a failing ZEND_ASSERT() in C: abort() without
 /// running any further PHP code. It must not become a zend_bailout(), because the state
 /// of the engine is unknown.

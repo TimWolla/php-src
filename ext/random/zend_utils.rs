@@ -13,6 +13,7 @@
    +----------------------------------------------------------------------+
 */
 
+use crate::bindings::*;
 use crate::csprng;
 use crate::engine_xoshiro256starstar::seed256;
 use crate::php_random::Algo;

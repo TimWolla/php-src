@@ -1,15 +1,7 @@
---rust-target 1.85
---rust-edition 2024
---use-core
---no-layout-tests
---no-doc-comments
---default-enum-style consts
---no-prepend-enum-name
---enable-function-attribute-detection
 --allowlist-function _{0,2}zend_.*|_emalloc|_efree|_ecalloc|object_.*|gc_possible_root|zval_ptr_dtor|instanceof_function_slow|tsrm_.*
---allowlist-function php_random_.*|php_mt_.*|php_combined_lcg|PHP_SHA1.*|php_array_.*|php_binary_.*|ap_php_snprintf
---allowlist-function free|ceil|nextafter|syscall|open|close|read|write|abort|fstat|strerror|getpid|getppid|gettimeofday|gethostname|__errno_location
---allowlist-var executor_globals.*|zend_ce_.*|zend_empty_array|std_object_handlers|PHP_RANDOM_.*|random_.*|php_random_.*
---allowlist-var ZEND_.*|PHP_RUST_.*|E_.*|IS_.*|GC_.*|Z_.*|MT_RAND_.*|SYS_getrandom|O_RDONLY|S_IFMT|S_IFCHR|ENOSYS|EINTR|EAGAIN
+--allowlist-function php_error_docref|ap_php_snprintf
+--allowlist-function free|abort|write
+--allowlist-var executor_globals.*|zend_ce_.*|zend_empty_array|std_object_handlers
+--allowlist-var ZEND_.*|E_.*|IS_.*|GC_.*|Z_.*
 --allowlist-item PHP_RUST_.*
---allowlist-type zend_.*|php_random_.*|timeval
+--allowlist-type zend_.*

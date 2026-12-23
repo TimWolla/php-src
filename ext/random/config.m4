@@ -21,13 +21,8 @@ dnl
 dnl Setup extension
 dnl
 AS_VAR_IF([PHP_RUST], [yes], [
-  AS_CASE([$host_os], [linux*],,
-    [AC_MSG_ERROR([The Rust version of ext/random currently supports Linux only.])])
-
-  dnl Everything but the generated arginfo is replaced by a single object file,
-  dnl see Makefile.frag.
+  dnl Everything but the generated arginfo is replaced by the crate.
   php_random_sources="random_glue.c"
-  AS_VAR_APPEND([PHP_GLOBAL_OBJS], [" ext/random/php_random_rust.lo"])
 ], [
   php_random_sources=m4_normalize(["
     csprng.c
@@ -43,7 +38,7 @@ AS_VAR_IF([PHP_RUST], [yes], [
   "])
 ])
 PHP_NEW_EXTENSION([random], [$php_random_sources], [no])
-AS_VAR_IF([PHP_RUST], [yes], [PHP_ADD_MAKEFILE_FRAGMENT])
+AS_VAR_IF([PHP_RUST], [yes], [PHP_ADD_RUST_CRATE([random])])
 PHP_INSTALL_HEADERS([ext/random], m4_normalize([
   php_random_csprng.h
   php_random_uint128.h

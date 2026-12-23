@@ -10,17 +10,11 @@
    +----------------------------------------------------------------------+
 */
 
+/* Input for bindgen: The C headers used by the Rust version of the extension, in addition to
+ * what is provided by Zend/rust/bindings.h. */
 
-#include "Zend/zend_portability.h"
+#include "php.h"
 
-#include <stdlib.h>
+#include "ext/standard/info.h"
 
-/* The precompiled "core" library that is distributed with rustc supports unwinding and
- * references this symbol, which is provided by "std" otherwise. There is no unwinding in
- * PHP, thus it is never called. It is defined in C, because Rust would export it. */
-void rust_eh_personality(void);
-
-void rust_eh_personality(void)
-{
-	abort();
-}
+#include <ctype.h>

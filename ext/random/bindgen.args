@@ -1,0 +1,5 @@
+--blocklist-file .*/(Zend|TSRM|main|main/streams)/[^/]*
+--allowlist-file .*/ext/random/[^/]*
+--allowlist-function PHP_SHA1.*|php_array_.*|php_binary_.*
+--allowlist-function ceil|nextafter|syscall|open|close|read|fstat|strerror|getpid|getppid|gettimeofday|gethostname|__errno_location
+--allowlist-var SYS_getrandom|O_RDONLY|S_IFMT|S_IFCHR|ENOSYS|EINTR|EAGAIN

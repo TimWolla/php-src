@@ -75,6 +75,12 @@ impl zval {
 		Self::new(zend_value { lval: 0 }, IS_NULL)
 	}
 
+	/// ZVAL_BOOL()
+	#[inline]
+	pub const fn bool(b: bool) -> Self {
+		Self::new(zend_value { lval: 0 }, if b { IS_TRUE } else { IS_FALSE })
+	}
+
 	/// ZVAL_LONG()
 	#[inline]
 	pub const fn long(lval: zend_long) -> Self {

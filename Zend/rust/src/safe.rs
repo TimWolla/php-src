@@ -174,7 +174,7 @@ impl ZVal {
 	/// The string, following a reference. None if it is not a string.
 	#[inline]
 	pub fn deref_str(&self) -> Option<ZStr<'_>> {
-		unsafe { self.0.deref().as_string().map(|s| ZStr::from_ptr(s)) }
+		unsafe { self.0.deref().as_zstr() }
 	}
 }
 
@@ -203,6 +203,14 @@ impl From<ZArray> for ZVal {
 	#[inline]
 	fn from(a: ZArray) -> Self {
 		a.0
+	}
+}
+
+impl zval {
+	/// Same as as_string(), the string is borrowed from the zval.
+	#[inline]
+	pub fn as_zstr(&self) -> Option<ZStr<'_>> {
+		self.as_string().map(|s| unsafe { ZStr::from_ptr(s) })
 	}
 }
 
@@ -365,7 +373,7 @@ impl<'a> ZArr<'a> {
 
 	#[inline]
 	pub fn get_str(self, index: zend_ulong) -> Option<ZStr<'a>> {
-		self.get(index)?.as_string().map(|s| unsafe { ZStr::from_ptr(s) })
+		self.get(index)?.as_zstr()
 	}
 
 	#[inline]
@@ -573,6 +581,13 @@ impl IntoReturnValue for () {
 	unsafe fn write(self, _return_value: *mut zval) {}
 }
 
+impl IntoReturnValue for bool {
+	#[inline]
+	unsafe fn write(self, return_value: *mut zval) {
+		unsafe { (*return_value).set(zval::bool(self)) }
+	}
+}
+
 impl IntoReturnValue for zend_long {
 	#[inline]
 	unsafe fn write(self, return_value: *mut zval) {
@@ -662,7 +677,8 @@ macro_rules! php_method {
 /// PHP_FUNCTION(): Defines a function with a body that is safe Rust.
 #[macro_export]
 macro_rules! php_function {
-	(fn $name:ident($args:ident: Args) -> $result:ty $body:block) => {
+	($(#[$attribute:meta])* fn $name:ident($args:ident: Args) -> $result:ty $body:block) => {
+		$(#[$attribute])*
 		#[unsafe(no_mangle)]
 		pub unsafe extern "C" fn $name(
 			execute_data: *mut $crate::zend_execute_data,

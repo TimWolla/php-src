@@ -156,8 +156,9 @@ pub struct Arg<'a> {
 }
 
 impl<'a> Arg<'a> {
+	/// Z_PARAM_ZVAL
 	#[inline]
-	fn zval(&self) -> &zval {
+	pub fn zval(&self) -> &'a zval {
 		unsafe { &*self.zv }
 	}
 
@@ -234,6 +235,19 @@ impl<'a> Arg<'a> {
 		let object = self.object_of(class)?.as_ptr();
 		/* zend_enum_fetch_case_id() */
 		Some(unsafe { (*container_of!(object, zend_enum_obj, std)).case_id })
+	}
+}
+
+/// Every value is valid, including null.
+impl<'a> FromArg<'a> for &'a zval {
+	#[inline]
+	fn expected() -> Expected {
+		unreachable!()
+	}
+
+	#[inline]
+	fn from_arg(arg: Arg<'a>) -> Option<Self> {
+		Some(arg.zval())
 	}
 }
 

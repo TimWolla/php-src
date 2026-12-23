@@ -12,6 +12,7 @@
    +----------------------------------------------------------------------+
 */
 
+use crate::bindings::*;
 use crate::gammasection;
 use crate::php_random::*;
 use crate::random::{range_badscaling, status_alloc, throw_range_attempts_exceeded};

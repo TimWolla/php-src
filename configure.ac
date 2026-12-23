@@ -1845,8 +1845,8 @@ PHP_ADD_MAKEFILE_FRAGMENT([$abs_srcdir/Zend/Makefile.frag],
   [$abs_srcdir/Zend],
   [Zend])
 AS_VAR_IF([PHP_RUST], [yes], [
-  PHP_ADD_BUILD_DIR([Zend/rust])
-  PHP_ADD_SOURCES([Zend/rust], [rust_support.c])
+  PHP_ADD_BUILD_DIR([Zend/rust/build/bindings])
+  AS_VAR_APPEND([PHP_GLOBAL_OBJS], [" Zend/rust/build/php_rust.lo"])
   PHP_ADD_MAKEFILE_FRAGMENT([$abs_srcdir/Zend/rust/Makefile.frag],
     [$abs_srcdir/Zend/rust],
     [Zend/rust])

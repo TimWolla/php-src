@@ -28,6 +28,7 @@
 
 //! Macros and inline functions of php_random.h.
 
+use crate::bindings::*;
 use crate::random::{bin2hex, hex2bin, range};
 use core::ffi::c_void;
 use core::marker::PhantomData;

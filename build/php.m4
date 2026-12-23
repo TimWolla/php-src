@@ -1737,9 +1737,12 @@ dnl Search for the tools required to build the parts of PHP that are written in
 dnl Rust: cargo and rustc of at least version "min-rustc-version", and bindgen of
 dnl at least version "min-bindgen-version" to generate the bindings to the C
 dnl headers. Sets the Makefile variables CARGO, RUSTC, BINDGEN, OBJCOPY,
-dnl PHP_RUSTFLAGS, PHP_CARGO_FLAGS and PHP_CARGO_PROFILE.
+dnl PHP_RUSTFLAGS and PHP_CARGO_FLAGS.
 dnl
 AC_DEFUN([PHP_PROG_RUST],[
+  AS_CASE([$host_os], [linux*],,
+    [AC_MSG_ERROR([--enable-rust currently supports Linux only])])
+
   AC_CHECK_PROG([CARGO], [cargo], [cargo])
   AC_CHECK_PROG([RUSTC], [rustc], [rustc])
   AC_CHECK_PROG([BINDGEN], [bindgen], [bindgen])
@@ -1788,7 +1791,43 @@ AC_DEFUN([PHP_PROG_RUST],[
   PHP_SUBST([OBJCOPY])
   PHP_SUBST([PHP_RUSTFLAGS])
   PHP_SUBST([PHP_CARGO_FLAGS])
-  PHP_SUBST([PHP_CARGO_PROFILE])
+
+  dnl Filled by PHP_ADD_RUST_CRATE().
+  PHP_SUBST([PHP_RUST_CRATES])
+  PHP_SUBST([PHP_RUST_STATIC_LIBS])
+])
+
+dnl
+dnl PHP_ADD_RUST_CRATE(extname [, shared])
+dnl
+dnl Adds the part of an extension that is written in Rust to the build. Call this macro
+dnl after PHP_NEW_EXTENSION and with the same value for "shared".
+dnl
+dnl The directory of the extension must contain a crate called "php_<extname>" of
+dnl the type "staticlib", which is a member of the workspace in the top-level Cargo.toml,
+dnl and the files bindings.h and bindgen.args, see Zend/rust/bindgen.sh.
+dnl
+AC_DEFUN([PHP_ADD_RUST_CRATE],[
+  php_rust_build=Zend/rust/build
+  php_rust_lib=$php_rust_build/target/$PHP_CARGO_PROFILE/libphp_$1.a
+  AS_VAR_APPEND([PHP_RUST_CRATES], [" -p php_$1"])
+
+  cat >>Makefile.objects<<EOF
+-include $php_rust_build/bindings/$1.dep
+$php_rust_build/bindings/$1.rs: $ext_srcdir/bindings.h $ext_srcdir/bindgen.args $abs_srcdir/Zend/rust/bindgen.sh
+	\$(PHP_BINDGEN) $ext_srcdir \[$]@ \$(PHP_BINDGEN_CFLAGS)
+$php_rust_build/crates.stamp: $ext_srcdir/*.rs $ext_srcdir/Cargo.toml $php_rust_build/bindings/$1.rs
+EOF
+
+  if test "$2" != "shared" && test "$2" != "yes"; then
+    AS_VAR_APPEND([PHP_RUST_STATIC_LIBS], [" $php_rust_lib"])
+  else
+    AS_VAR_APPEND([shared_objects_$1], [" $php_rust_build/php_$1.lo"])
+    cat >>Makefile.objects<<EOF
+$php_rust_build/php_$1.lo: $php_rust_build/crates.stamp $abs_srcdir/Zend/rust/link.sh
+	\$(PHP_RUST_LINK) \[$]@ $php_rust_lib
+EOF
+  fi
 ])
 
 dnl

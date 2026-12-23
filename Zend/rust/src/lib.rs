@@ -34,10 +34,26 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 #![allow(clippy::missing_safety_doc, clippy::too_many_arguments)]
 
+/// Include the bindings that were generated from the bindings.h of an extension as the module
+/// `bindings`. They only consist of what is specific to the extension, everything else is taken
+/// from this crate.
+#[macro_export]
+macro_rules! include_bindings {
+	($extension:literal) => {
+		mod bindings {
+			#![allow(clippy::all, dead_code, improper_ctypes, non_camel_case_types, non_upper_case_globals)]
+			#![allow(unknown_lints, unnecessary_transmutes)] /* Newer than rust-version. */
+			#[allow(unused_imports)]
+			use $crate::*;
+			include!(concat!(env!("PHP_RUST_BINDINGS"), "/", $extension, ".rs"));
+		}
+	};
+}
+
 mod bindings {
 	#![allow(clippy::all, dead_code, improper_ctypes)]
 	#![allow(unknown_lints, unnecessary_transmutes)] /* Newer than rust-version. */
-	include!(env!("PHP_RUST_BINDINGS"));
+	include!(concat!(env!("PHP_RUST_BINDINGS"), "/zend.rs"));
 }
 
 mod args;

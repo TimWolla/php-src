@@ -14,6 +14,7 @@
    +----------------------------------------------------------------------+
 */
 
+use crate::bindings::*;
 use crate::csprng::{self, CsprngError};
 use crate::engine_mt19937::{seed_default, seed32};
 use crate::engine_secure::Secure;

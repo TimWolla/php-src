@@ -1,12 +1,11 @@
 [package]
 name = "zend"
 description = "Bindings to, and ports of the macros and inline functions of, the Zend Engine API."
-version = "0.0.0"
-edition = "2024"
-rust-version = "1.85"
-license = "BSD-3-Clause"
-publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
 
-[lints.rust]
-# "zts" and "zend_debug" are passed in by the PHP build system.
-unexpected_cfgs = { level = "deny", check-cfg = ['cfg(zts)', 'cfg(zend_debug)'] }
+[lints]
+workspace = true

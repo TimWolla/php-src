@@ -23,10 +23,11 @@ macro_rules! container_of {
 /// Statically verify that the Rust definitions of the given functions match what the C
 /// headers promise to everyone else. This replaces C's check of a definition against the
 /// preceding declaration: The elements of an array need to have a common function pointer
-/// type, thus any difference in signature is a compile error.
+/// type, thus any difference in signature is a compile error. Requires include_bindings!().
 #[macro_export]
+#[allow(clippy::crate_in_macro_def)] /* The bindings of the extension. */
 macro_rules! assert_matches_header {
 	($($function:ident),* $(,)?) => {
-		const _: () = { $( let _ = [$crate::$function, self::$function]; )* };
+		const _: () = { $( let _ = [crate::bindings::$function, self::$function]; )* };
 	};
 }

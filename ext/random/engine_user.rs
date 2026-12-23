@@ -12,6 +12,7 @@
    +----------------------------------------------------------------------+
 */
 
+use crate::bindings::*;
 use crate::php_random::*;
 use crate::random::range as php_random_range;
 use core::ffi::c_void;

@@ -14,9 +14,10 @@
    +----------------------------------------------------------------------+
 */
 
+use crate::bindings::*;
 use crate::csprng;
 use crate::php_random::*;
-use zend::php_random_status_state_pcgoneseq128xslrr64 as PcgOneseq128XslRr64;
+use crate::bindings::php_random_status_state_pcgoneseq128xslrr64 as PcgOneseq128XslRr64;
 use zend::*;
 
 /// php_random_uint128_t is the same as u128 if the C compiler supports __uint128_t and a struct

@@ -13,6 +13,7 @@
    +----------------------------------------------------------------------+
 */
 
+use crate::bindings::{self, stat, *};
 use crate::php_random::RandomException;
 use core::ffi::{CStr, c_char, c_int, c_long, c_void};
 use core::mem::MaybeUninit;
@@ -38,7 +39,7 @@ fn getrandom(dest: &mut [MaybeUninit<u8>]) -> c_long {
 }
 
 fn open(path: &CStr) -> c_int {
-	unsafe { zend::open(path.as_ptr(), O_RDONLY as c_int) }
+	unsafe { bindings::open(path.as_ptr(), O_RDONLY as c_int) }
 }
 
 fn is_character_device(fd: c_int) -> bool {
@@ -47,11 +48,11 @@ fn is_character_device(fd: c_int) -> bool {
 }
 
 fn read(fd: c_int, dest: &mut [MaybeUninit<u8>]) -> isize {
-	unsafe { zend::read(fd, dest.as_mut_ptr().cast(), dest.len()) }
+	unsafe { bindings::read(fd, dest.as_mut_ptr().cast(), dest.len()) }
 }
 
 fn close(fd: c_int) {
-	unsafe { zend::close(fd) };
+	unsafe { bindings::close(fd) };
 }
 
 /// The CSPRNG is unavailable. The C API provides this as an error string.

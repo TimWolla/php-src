@@ -1,32 +1,37 @@
 #!/bin/sh
 #
-# Usage: link.sh <static library> <crate name> <output>.lo
+# Usage: link.sh <output>.lo lib<crate>.a...
 #
-# Turn a Rust static library into a single object that is linked into PHP like an object
-# compiled from C.
+# Turn Rust static libraries into a single object that is linked into PHP, or into a shared
+# extension, like an object compiled from C.
 #
-# The library contains a copy of the entire Rust "core" library. Use a partial link to only
-# retain what is reachable from the C symbols defined by the crate and to turn every other
-# symbol into a local symbol, because PHP is linked with -export-dynamic.
+# Each library contains a copy of the entire Rust "core" library. Use a partial link to only
+# retain what is reachable from the C symbols defined by the crates and to turn every other
+# symbol into a local symbol, because PHP is linked with -export-dynamic. The libraries must
+# come from the same Cargo workspace: This makes the copies of "core" and "zend" identical
+# and the linker takes everything from the first library that contains it.
 
 set -e
 
-lib=$1
-crate=$2
-lo=$3
+lo=$1
+shift
 obj=${lo%.lo}.o
 exports=${lo%.lo}.exports
 
 # The #[no_mangle] symbols: Defined within the object files of the crate itself and not
 # following any of the Rust mangling schemes.
-${NM:-nm} -g --defined-only "$lib" 2>/dev/null | awk -v crate="$crate" '
-	/:$/ { own = index($0, crate "-") == 1 || index($0, crate ".") == 1; next }
-	own && NF == 3 && $3 !~ /^(_R|_ZN|__rust|rust_)/ { print $3 }
-' | sort -u > "$exports"
-test -s "$exports" || { echo "$0: No symbols found in $lib" >&2; exit 1; }
+for lib in "$@"; do
+	crate=$(basename "$lib" .a)
+	symbols=$(${NM:-nm} -g --defined-only "$lib" 2>/dev/null | awk -v crate="${crate#lib}" '
+		/:$/ { own = index($0, crate "-") == 1 || index($0, crate ".") == 1; next }
+		own && NF == 3 && $3 !~ /^(_R|_ZN|__rust|rust_)/ { print $3 }
+	')
+	test -n "$symbols" || { echo "$0: No symbols found in $lib" >&2; exit 1; }
+	echo "$symbols"
+done > "$exports"
 
 # shellcheck disable=SC2046
-${CC:-cc} -r -nostdlib -Wl,--gc-sections $(sed 's/^/-Wl,-u,/' "$exports") -o "$obj" "$lib"
+${CC:-cc} -r -nostdlib -Wl,--gc-sections $(sed 's/^/-Wl,-u,/' "$exports") -o "$obj" "$@"
 ${OBJCOPY:-objcopy} --keep-global-symbols="$exports" "$obj"
 
 # See func_write_libtool_object() in libtool. Rust code is position-independent by default.
