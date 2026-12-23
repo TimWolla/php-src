@@ -535,14 +535,15 @@ impl<'a> ZObj<'a> {
 		check_exception(self.php())
 	}
 
-	/// zend_read_property(), None if the property is not initialized or not an object.
+	/// zend_read_property(), None if the property is not an object. Throws if it is not initialized.
 	#[inline]
-	pub fn read_property_object<'php>(self, php: Php<'php>, scope: ClassEntry, name: &CStr) -> Option<ZObject<'php>> {
+	pub fn read_property_object<'php>(self, php: Php<'php>, scope: ClassEntry, name: &CStr) -> ZResult<Option<ZObject<'php>>> {
 		let mut rv = zval::undef();
-		unsafe {
-			let zv = zend_read_property(scope.0, self.as_ptr(), name.as_ptr(), name.count_bytes(), /* silent */ true, &mut rv);
-			(*zv).as_object().map(|object| ZObj::from_ptr(object).to_owned(php))
-		}
+		let zv = unsafe {
+			zend_read_property(scope.0, self.as_ptr(), name.as_ptr(), name.count_bytes(), /* silent */ false, &mut rv)
+		};
+		check_exception(php)?;
+		Ok(unsafe { (*zv).as_object().map(|object| ZObj::from_ptr(object).to_owned(php)) })
 	}
 
 	/// zend_update_property()

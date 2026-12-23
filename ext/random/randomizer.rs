@@ -402,8 +402,7 @@ php_method! {
 
 			this.std().load_properties(d.get_array(0)?).ok()?;
 
-			/* C does not perform this check and crashes if the engine is missing. */
-			this.std().read_property_object(php, RandomizerClass(), c"engine")
+			this.std().read_property_object(php, RandomizerClass(), c"engine").ok()?
 		};
 
 		let engine = load().ok_or_else(|| {
