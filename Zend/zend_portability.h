@@ -359,7 +359,7 @@ char *alloca();
 #if defined(__GNUC__) && ZEND_GCC_VERSION >= 3004 && defined(__i386__)
 # define ZEND_FASTCALL __attribute__((fastcall))
 #elif defined(_MSC_VER)
-# define ZEND_FASTCALL __vectorcall
+# define ZEND_FASTCALL __fastcall
 #else
 # define ZEND_FASTCALL
 #endif
