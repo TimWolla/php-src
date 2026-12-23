@@ -2827,6 +2827,31 @@ static PHP_FUNCTION(zend_test_compile_to_ast)
 	RETVAL_STR(result);
 }
 
+static PHP_FUNCTION(zend_test_external_memory_add)
+{
+	zend_long size;
+	bool fallible = false;
+
+	ZEND_PARSE_PARAMETERS_START(1, 2)
+		Z_PARAM_LONG(size)
+		Z_PARAM_OPTIONAL
+		Z_PARAM_BOOL(fallible)
+	ZEND_PARSE_PARAMETERS_END();
+
+	RETURN_BOOL(zend_external_memory_add(size, fallible) == ZEND_EXTERNAL_MEMORY_COUNTED);
+}
+
+static PHP_FUNCTION(zend_test_external_memory_sub)
+{
+	zend_long size;
+
+	ZEND_PARSE_PARAMETERS_START(1, 1)
+		Z_PARAM_LONG(size)
+	ZEND_PARSE_PARAMETERS_END();
+
+	zend_external_memory_sub(size);
+}
+
 #ifdef HAVE_RUST
 /* The functions declared by test_arginfo.h are static, thus they cannot be defined in Rust
  * themselves. */

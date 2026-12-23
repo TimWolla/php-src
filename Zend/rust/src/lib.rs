@@ -19,11 +19,28 @@
 //! mentions the C name: `Z_LVAL_P(zv)` is `(*zv).as_long()`, `ZEND_ASSERT()` is
 //! `debug_assert!()`. Constants keep their name.
 //!
-//! This crate is `no_std`. There is no separate Rust heap: Memory is either allocated with
+//! This crate is `no_std` by default. There is no separate Rust heap: Memory is either allocated with
 //! `emalloc!()` and friends, or by the types of the `alloc` crate, for example `Vec` and
 //! `String`, for which ZendMM is the global allocator. Thus `memory_limit` always applies. An
 //! extension needs `extern crate alloc;` to use the latter. Anything that needs to outlive the
 //! request must use the types in `persistent` instead.
+//!
+//! # `std`
+//!
+//! Extensions outside of php-src may enable the feature "std" to use the standard library, and
+//! crates that depend on it. The global allocator is malloc() in this case, because `std` relies
+//! on memory that outlives the request and that is used by other threads. It is counted, thus
+//! `memory_limit` still applies to all of it. What is different:
+//!
+//! * Statics may contain types that allocate, for example a `Mutex<HashMap<..>>`. They must not
+//!   contain anything that belongs to the request, for example a `ZString`.
+//! * Memory is not reclaimed at the end of the request: A skipped destructor is a real leak.
+//! * Only the thread that was started by PHP may use this crate. Other threads may use `std`, but
+//!   nothing of the engine, which includes `emalloc!()` and creating a `ZString`. The compiler does
+//!   not check this. What they allocate counts towards the `memory_limit` in NTS builds only.
+//! * `println!()` bypasses output buffering, `std::fs` bypasses `open_basedir` and stream wrappers.
+//!
+//! php-src itself does not use this feature.
 //!
 //! # `zend_bailout()`
 //!
@@ -56,6 +73,8 @@ macro_rules! include_bindings {
 }
 
 extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
 
 mod bindings {
 	#![allow(clippy::all, dead_code, improper_ctypes)]
@@ -64,6 +83,11 @@ mod bindings {
 }
 
 mod args;
+#[cfg_attr(feature = "std", path = "heap_malloc.rs")]
+#[cfg_attr(not(feature = "std"), path = "heap_zend_mm.rs")]
+mod heap;
+/* Provided by "std" otherwise. */
+#[cfg(not(feature = "std"))]
 mod panic;
 pub mod persistent;
 mod safe;

@@ -1,5 +1,5 @@
 /* This is a generated file, edit test.stub.php instead.
- * Stub hash: 0b5dd32b4fba32808f4fbe250fb0cd3abab8b236
+ * Stub hash: 2510eac33bb975a3cfb4dc9d49e4b7b49ed73f15
  * Has decl header: yes */
 
 #include "zend_constants.h"
@@ -297,6 +297,13 @@ ZEND_END_ARG_INFO()
 
 #define arginfo_zend_test_compile_to_ast arginfo_zend_return_non_interned_string
 
+ZEND_BEGIN_ARG_INFO_EX(arginfo_zend_test_external_memory_add, 0, 0, 1)
+	ZEND_ARG_INFO(0, size)
+	ZEND_ARG_INFO(0, fallible)
+ZEND_END_ARG_INFO()
+
+#define arginfo_zend_test_external_memory_sub arginfo_zend_test_emalloc
+
 #if defined(HAVE_RUST)
 ZEND_BEGIN_ARG_INFO_EX(arginfo_zend_test_rust_vec, 0, 0, 1)
 	ZEND_ARG_INFO(0, elements)
@@ -532,6 +539,8 @@ static ZEND_FUNCTION(zend_test_cast_fread);
 static ZEND_FUNCTION(zend_test_is_zend_ptr);
 static ZEND_FUNCTION(zend_test_log_err_debug);
 static ZEND_FUNCTION(zend_test_compile_to_ast);
+static ZEND_FUNCTION(zend_test_external_memory_add);
+static ZEND_FUNCTION(zend_test_external_memory_sub);
 #if defined(HAVE_RUST)
 static ZEND_FUNCTION(zend_test_rust_vec);
 static ZEND_FUNCTION(zend_test_rust_vec_fallible);
@@ -704,6 +713,8 @@ static const zend_function_entry ext_functions[] = {
 	ZEND_FE(zend_test_is_zend_ptr, arginfo_zend_test_is_zend_ptr)
 	ZEND_FE(zend_test_log_err_debug, arginfo_zend_test_log_err_debug)
 	ZEND_FE(zend_test_compile_to_ast, arginfo_zend_test_compile_to_ast)
+	ZEND_FE(zend_test_external_memory_add, arginfo_zend_test_external_memory_add)
+	ZEND_FE(zend_test_external_memory_sub, arginfo_zend_test_external_memory_sub)
 #if defined(HAVE_RUST)
 	ZEND_FE(zend_test_rust_vec, arginfo_zend_test_rust_vec)
 	ZEND_FE(zend_test_rust_vec_fallible, arginfo_zend_test_rust_vec_fallible)

@@ -276,6 +276,29 @@ ZEND_API size_t zend_memory_usage(bool real_usage);
 ZEND_API size_t zend_memory_peak_usage(bool real_usage);
 ZEND_API void zend_memory_reset_peak_usage(void);
 
+/* Have memory_limit apply to memory that is not allocated with ZendMM, for example because
+ * a library uses malloc() and the memory may outlive the request or be used by other threads.
+ *
+ * Call zend_external_memory_add() before allocating the memory. The semantics are those of
+ * emalloc(): Exceeding the limit succeeds, but queues a fatal error. Exceeding the hard limit
+ * terminates the process. If "fallible" is set they are those of femalloc() instead: The error
+ * is queued and ZEND_EXTERNAL_MEMORY_REFUSED is returned.
+ *
+ * Call zend_external_memory_sub() with the same size after releasing the memory. Memory counts
+ * towards the request that allocated it. What still is allocated at the end of the request is no
+ * longer taken into account and it is fine to release it in a later one.
+ *
+ * Both may be called at any time and in any thread. Nothing is counted and
+ * ZEND_EXTERNAL_MEMORY_NO_HEAP is returned if the thread is not one of PHP. */
+typedef enum _zend_external_memory_result {
+	ZEND_EXTERNAL_MEMORY_COUNTED,
+	ZEND_EXTERNAL_MEMORY_REFUSED,
+	ZEND_EXTERNAL_MEMORY_NO_HEAP,
+} zend_external_memory_result;
+
+ZEND_API zend_external_memory_result zend_external_memory_add(size_t size, bool fallible);
+ZEND_API zend_external_memory_result zend_external_memory_sub(size_t size);
+
 /* fast cache for HashTables */
 #define ALLOC_HASHTABLE(ht)	\
 	(ht) = (HashTable *) emalloc(sizeof(HashTable))

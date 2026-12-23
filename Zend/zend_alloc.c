@@ -285,6 +285,8 @@ struct _zend_mm_heap {
 	zend_mm_free_slot *free_slot[ZEND_MM_BINS]; /* free lists for small sizes */
 #if ZEND_MM_STAT || ZEND_MM_LIMIT
 	size_t             real_size;               /* current size of allocated pages */
+	size_t             external_size;           /* part of size and real_size that is not managed by
+	                                             * this heap, see zend_external_memory_add() */
 #endif
 #if ZEND_MM_STAT
 	size_t             real_peak;               /* peak size of allocated pages */
@@ -2368,6 +2370,7 @@ static zend_mm_heap *zend_mm_init(void)
 	heap->last_chunks_delete_count = 0;
 #if ZEND_MM_STAT || ZEND_MM_LIMIT
 	heap->real_size = ZEND_MM_CHUNK_SIZE;
+	heap->external_size = 0;
 #endif
 #if ZEND_MM_STAT
 	heap->real_peak = ZEND_MM_CHUNK_SIZE;
@@ -2760,6 +2763,7 @@ ZEND_API void zend_mm_shutdown(zend_mm_heap *heap, bool full, bool silent)
 #if ZEND_MM_STAT
 			heap->size = 0;
 			heap->real_size = 0;
+			heap->external_size = 0;
 #endif
 		}
 
@@ -2850,6 +2854,7 @@ ZEND_API void zend_mm_shutdown(zend_mm_heap *heap, bool full, bool silent)
 		memset(heap->free_slot, 0, sizeof(heap->free_slot));
 #if ZEND_MM_STAT || ZEND_MM_LIMIT
 		heap->real_size = (heap->cached_chunks_count + 1) * ZEND_MM_CHUNK_SIZE;
+		heap->external_size = 0;
 #endif
 #if ZEND_MM_STAT
 		heap->real_peak = (heap->cached_chunks_count + 1) * ZEND_MM_CHUNK_SIZE;
@@ -2933,6 +2938,12 @@ static TSRM_TLS TSRM_TLS_MODEL_ATTR zend_alloc_globals alloc_globals;
 static void *alloc_globals_tls_addr(void) { return &alloc_globals; }
 #else
 static zend_alloc_globals alloc_globals;
+/* Set for the thread that uses the heap. */
+# ifdef _WIN32
+static __declspec(thread) bool thread_owns_heap = false;
+# else
+static __thread bool thread_owns_heap = false;
+# endif
 #endif
 #define AG(v) (alloc_globals.v)
 
@@ -3429,6 +3440,76 @@ ZEND_API void zend_memory_reset_peak_usage(void)
 #endif
 }
 
+/* Unlike AG(mm_heap) this may be used in threads that are unknown to PHP and after the
+ * shutdown of the memory manager. Returns NULL in these cases. */
+static zend_always_inline zend_mm_heap *zend_mm_get_heap_of_thread(void)
+{
+#ifndef ZTS
+	if (!thread_owns_heap) {
+		return NULL;
+	}
+#endif
+	return AG(mm_heap);
+}
+
+ZEND_API zend_external_memory_result zend_external_memory_add(size_t size, bool fallible)
+{
+	zend_mm_heap *heap = zend_mm_get_heap_of_thread();
+	if (UNEXPECTED(!heap)) {
+		return ZEND_EXTERNAL_MEMORY_NO_HEAP;
+	}
+
+#if ZEND_MM_CUSTOM
+	/* There is no memory limit with USE_ZEND_ALLOC=0. */
+	if (UNEXPECTED(heap->use_custom_heap && heap->custom_heap._malloc == __zend_malloc)) {
+		return ZEND_EXTERNAL_MEMORY_COUNTED;
+	}
+#endif
+
+	/* This is called for every single allocation instead of once per chunk. Once there is an
+	 * error it must not perform a futile and slow garbage collection each time. */
+	bool gc = !ZEND_HAS_OOM();
+	bool was_fallible = heap->fallible;
+	heap->fallible = fallible;
+	zend_result result = zend_mm_check_limit(heap, size, gc, NULL ZEND_FILE_LINE_CC);
+	heap->fallible = was_fallible;
+	if (UNEXPECTED(result == FAILURE)) {
+		return ZEND_EXTERNAL_MEMORY_REFUSED;
+	}
+
+#if ZEND_MM_STAT || ZEND_MM_LIMIT
+	heap->external_size += size;
+	heap->real_size += size;
+#endif
+#if ZEND_MM_STAT
+	heap->size += size;
+	heap->peak = MAX(heap->peak, heap->size);
+	heap->real_peak = MAX(heap->real_peak, heap->real_size);
+#endif
+
+	return ZEND_EXTERNAL_MEMORY_COUNTED;
+}
+
+ZEND_API zend_external_memory_result zend_external_memory_sub(size_t size)
+{
+	zend_mm_heap *heap = zend_mm_get_heap_of_thread();
+	if (UNEXPECTED(!heap)) {
+		return ZEND_EXTERNAL_MEMORY_NO_HEAP;
+	}
+
+#if ZEND_MM_STAT || ZEND_MM_LIMIT
+	/* Memory that was allocated by a previous request is not part of external_size. */
+	size = MIN(size, heap->external_size);
+	heap->external_size -= size;
+	heap->real_size -= size;
+#endif
+#if ZEND_MM_STAT
+	heap->size -= size;
+#endif
+
+	return ZEND_EXTERNAL_MEMORY_COUNTED;
+}
+
 ZEND_API void zend_mm_set_max_allocs(uint64_t max_allocs)
 {
 #if ZEND_MM_CUSTOM
@@ -3445,6 +3526,11 @@ ZEND_API bool zend_mm_max_allocs_hit(void)
 ZEND_API void shutdown_memory_manager(bool silent, bool full_shutdown)
 {
 	zend_mm_shutdown(AG(mm_heap), full_shutdown, silent);
+#ifndef ZTS
+	if (full_shutdown) {
+		thread_owns_heap = false;
+	}
+#endif
 }
 
 ZEND_API void refresh_memory_manager(void)
@@ -3837,6 +3923,7 @@ static void alloc_globals_ctor(zend_alloc_globals *alloc_globals)
 static void alloc_globals_dtor(zend_alloc_globals *alloc_globals)
 {
 	zend_mm_shutdown(alloc_globals->mm_heap, 1, 1);
+	alloc_globals->mm_heap = NULL;
 }
 #endif
 
@@ -3853,6 +3940,7 @@ ZEND_API void start_memory_manager(void)
 	ts_allocate_tls_id(&alloc_globals_id, alloc_globals_tls_addr, sizeof(zend_alloc_globals), (ts_allocate_ctor) alloc_globals_ctor, (ts_allocate_dtor) alloc_globals_dtor);
 #else
 	alloc_globals_ctor(&alloc_globals);
+	thread_owns_heap = true;
 #endif
 }
 
@@ -4023,6 +4111,7 @@ ZEND_API zend_mm_heap *zend_mm_startup_ex(const zend_mm_handlers *handlers, void
 	heap->last_chunks_delete_count = 0;
 #if ZEND_MM_STAT || ZEND_MM_LIMIT
 	heap->real_size = ZEND_MM_CHUNK_SIZE;
+	heap->external_size = 0;
 #endif
 #if ZEND_MM_STAT
 	heap->real_peak = ZEND_MM_CHUNK_SIZE;

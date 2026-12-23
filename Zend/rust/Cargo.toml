@@ -7,6 +7,11 @@ rust-version = "1.85"
 license = "BSD-3-Clause"
 publish = false
 
+[features]
+# For extensions outside of php-src that use the standard library, see src/lib.rs. Do not enable
+# this within php-src: Cargo would do so for each of the extensions.
+std = []
+
 # This does not refer to the workspace, because extensions outside of php-src use this crate
 # as well: phpize places a copy in build/rust.
 [lints.rust]

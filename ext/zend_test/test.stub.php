@@ -468,6 +468,9 @@ function zend_test_override_libxml_global_state(): void {}
 
     function zend_test_compile_to_ast(string $str): string {}
 
+    function zend_test_external_memory_add(int $size, bool $fallible = false): bool {}
+    function zend_test_external_memory_sub(int $size): void {}
+
 #ifdef HAVE_RUST
     function zend_test_rust_vec(int $elements): int {}
     function zend_test_rust_vec_fallible(int $elements): int {}

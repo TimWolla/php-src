@@ -11,8 +11,8 @@
 */
 
 //! Types for memory that outlives the request, the equivalent of pemalloc() with `persistent`
-//! set: They use malloc() instead of ZendMM, the `memory_limit` does not apply. The types of
-//! the `alloc` crate always belong to the request instead. They cannot be used here, because Rust
+//! set: They use malloc() instead of ZendMM, the `memory_limit` does not apply. Unless the feature
+//! "std" is enabled the types of the `alloc` crate always belong to the request instead. They cannot be used here, because Rust
 //! does not support choosing the allocator of a Vec yet (`allocator_api`).
 //!
 //! The intended place for a value is the module globals. Do not keep one in a local variable
