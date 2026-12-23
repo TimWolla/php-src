@@ -1,0 +1,28 @@
+[package]
+name = "php_random"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.85"
+license = "BSD-3-Clause"
+publish = false
+
+[lib]
+path = "lib.rs"
+crate-type = ["staticlib"]
+test = false
+doctest = false
+
+[dependencies]
+zend = { path = "../../Zend/rust" }
+
+[lints.rust]
+unexpected_cfgs = { level = "deny", check-cfg = ['cfg(zts)', 'cfg(zend_debug)'] }
+
+# There is no unwinder: PHP is C, a panic calls abort().
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+debug = true

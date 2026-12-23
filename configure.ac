@@ -849,6 +849,16 @@ AS_VAR_IF([PHP_DEBUG_ASSERTIONS], [yes], [
   CXXFLAGS="$CXXFLAGS -UNDEBUG"
 ])
 
+PHP_ARG_ENABLE([rust],
+  [whether to use Rust],
+  [AS_HELP_STRING([--enable-rust],
+    [Use the Rust instead of the C version of the parts of PHP where both are
+    available (EXPERIMENTAL)])],
+  [no],
+  [no])
+
+AS_VAR_IF([PHP_RUST], [yes], [PHP_PROG_RUST([1.85.0], [0.71.1])])
+
 AC_ARG_ENABLE([zts],
   [AS_HELP_STRING([--enable-zts],
     [Enable thread safety])],
@@ -1834,6 +1844,13 @@ PHP_ADD_MAKEFILE_FRAGMENT([$abs_srcdir/scripts/Makefile.frag],
 PHP_ADD_MAKEFILE_FRAGMENT([$abs_srcdir/Zend/Makefile.frag],
   [$abs_srcdir/Zend],
   [Zend])
+AS_VAR_IF([PHP_RUST], [yes], [
+  PHP_ADD_BUILD_DIR([Zend/rust])
+  PHP_ADD_SOURCES([Zend/rust], [rust_support.c])
+  PHP_ADD_MAKEFILE_FRAGMENT([$abs_srcdir/Zend/rust/Makefile.frag],
+    [$abs_srcdir/Zend/rust],
+    [Zend/rust])
+])
 
 AC_DEFINE([HAVE_BUILD_DEFS_H], [1],
   [Define to 1 if PHP has the <main/build-defs.h> header file.])

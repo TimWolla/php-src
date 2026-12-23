@@ -1731,6 +1731,67 @@ AC_DEFUN([PHP_PROG_BISON], [
 ])
 
 dnl
+dnl PHP_PROG_RUST([min-rustc-version], [min-bindgen-version])
+dnl
+dnl Search for the tools required to build the parts of PHP that are written in
+dnl Rust: cargo and rustc of at least version "min-rustc-version", and bindgen of
+dnl at least version "min-bindgen-version" to generate the bindings to the C
+dnl headers. Sets the Makefile variables CARGO, RUSTC, BINDGEN, OBJCOPY,
+dnl PHP_RUSTFLAGS, PHP_CARGO_FLAGS and PHP_CARGO_PROFILE.
+dnl
+AC_DEFUN([PHP_PROG_RUST],[
+  AC_CHECK_PROG([CARGO], [cargo], [cargo])
+  AC_CHECK_PROG([RUSTC], [rustc], [rustc])
+  AC_CHECK_PROG([BINDGEN], [bindgen], [bindgen])
+  AC_CHECK_TOOL([OBJCOPY], [objcopy])
+
+  AS_VAR_IF([CARGO],, [AC_MSG_ERROR([cargo is required for --enable-rust])])
+  AS_VAR_IF([RUSTC],, [AC_MSG_ERROR([rustc is required for --enable-rust])])
+  AS_VAR_IF([BINDGEN],, [AC_MSG_ERROR(m4_text_wrap([
+    bindgen is required for --enable-rust, it is available in the package
+    manager of your system or by using "cargo install bindgen-cli".
+  ]))])
+
+  AS_VAR_IF([OBJCOPY],, [AC_MSG_ERROR([objcopy is required for --enable-rust])])
+
+  AC_MSG_CHECKING([for rustc version])
+  php_rustc_version=$($RUSTC --version | cut -d ' ' -f 2 2>/dev/null)
+  AS_VERSION_COMPARE([$php_rustc_version], [$1],
+    [AC_MSG_RESULT([$php_rustc_version (too old)])
+    AC_MSG_ERROR([rustc $1 or newer is required for --enable-rust])],
+    [AC_MSG_RESULT([$php_rustc_version (ok)])],
+    [AC_MSG_RESULT([$php_rustc_version (ok)])])
+
+  AC_MSG_CHECKING([for bindgen version])
+  php_bindgen_version=$($BINDGEN --version | cut -d ' ' -f 2 2>/dev/null)
+  AS_VERSION_COMPARE([$php_bindgen_version], [$2],
+    [AC_MSG_RESULT([$php_bindgen_version (too old)])
+    AC_MSG_ERROR([bindgen $2 or newer is required for --enable-rust])],
+    [AC_MSG_RESULT([$php_bindgen_version (ok)])],
+    [AC_MSG_RESULT([$php_bindgen_version (ok)])])
+
+  dnl The equivalent of ZTS and ZEND_DEBUG for conditional compilation.
+  PHP_RUSTFLAGS=
+  AS_VAR_IF([enable_zts], [yes],
+    [AS_VAR_APPEND([PHP_RUSTFLAGS], [" --cfg zts"])])
+  AS_VAR_IF([ZEND_DEBUG], [yes],
+    [AS_VAR_APPEND([PHP_RUSTFLAGS], [" --cfg zend_debug"])])
+
+  dnl Follow the optimization level of the C code, see --enable-debug.
+  AS_VAR_IF([ZEND_DEBUG], [yes],
+    [PHP_CARGO_FLAGS=; PHP_CARGO_PROFILE=debug],
+    [PHP_CARGO_FLAGS=--release; PHP_CARGO_PROFILE=release])
+
+  PHP_SUBST([CARGO])
+  PHP_SUBST([RUSTC])
+  PHP_SUBST([BINDGEN])
+  PHP_SUBST([OBJCOPY])
+  PHP_SUBST([PHP_RUSTFLAGS])
+  PHP_SUBST([PHP_CARGO_FLAGS])
+  PHP_SUBST([PHP_CARGO_PROFILE])
+])
+
+dnl
 dnl PHP_PROG_RE2C([min-version], [options])
 dnl
 dnl Search for the re2c and optionally check if version is at least the minimum

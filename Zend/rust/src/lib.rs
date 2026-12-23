@@ -1,0 +1,54 @@
+/*
+   +----------------------------------------------------------------------+
+   | Copyright © The PHP Group and Contributors.                          |
+   +----------------------------------------------------------------------+
+   | This source file is subject to the Modified BSD License that is      |
+   | bundled with this package in the file LICENSE, and is available      |
+   | through the World Wide Web at <https://www.php.net/license/>.        |
+   |                                                                      |
+   | SPDX-License-Identifier: BSD-3-Clause                                |
+   +----------------------------------------------------------------------+
+*/
+
+//! Bindings to the Zend Engine for use by the parts of PHP that are written in Rust.
+//!
+//! Everything that is a real symbol comes from bindgen (`bindings`). Macros and
+//! `static inline` functions do not exist as symbols and are ported by hand. They keep
+//! their C names and live in a module named after the header they are defined in.
+//!
+//! This crate is `no_std` and does not link `alloc`. There is no Rust heap: The only way
+//! to allocate is `emalloc!()` and friends, thus `memory_limit` always applies.
+//!
+//! # `zend_bailout()`
+//!
+//! Any call into the engine might `longjmp()` across the calling Rust frames, for example
+//! when hitting the `memory_limit`. Destructors of values in these frames do not run. Do
+//! not hold a value that needs `Drop` across a call into the engine; memory allocated with
+//! `emalloc!()` is reclaimed by ZendMM at the end of the request, just like in C.
+#![no_std]
+#![allow(non_camel_case_types, non_snake_case, non_upper_case_globals)]
+#![allow(unsafe_op_in_unsafe_fn)]
+#![allow(clippy::missing_safety_doc, clippy::too_many_arguments)]
+
+mod bindings {
+	#![allow(clippy::all, dead_code, improper_ctypes)]
+	#![allow(unknown_lints, unnecessary_transmutes)] /* Newer than rust-version. */
+	include!(env!("PHP_RUST_BINDINGS"));
+}
+
+mod panic;
+mod zend_API;
+mod zend_alloc;
+mod zend_globals_macros;
+mod zend_objects_API;
+mod zend_portability;
+/* zend_string is already taken by the struct. */
+#[path = "zend_string.rs"]
+mod zend_string_h;
+mod zend_types;
+
+pub use bindings::*;
+pub use zend_API::*;
+pub use zend_objects_API::*;
+pub use zend_string_h::*;
+pub use zend_types::*;
