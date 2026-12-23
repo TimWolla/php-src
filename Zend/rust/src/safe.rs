@@ -11,7 +11,7 @@
 */
 
 
-//! Safe wrappers around the C-like functions in this crate. They do not exist in C: The
+//! Safe wrappers around the bindings and the raw types in this crate. They do not exist in C: The
 //! invariants that a C function silently relies on (this pointer is valid, this zval is a
 //! string, the return value is initialized on success, …) are part of a type here. They
 //! are established once by an `unsafe` constructor and can be relied on afterwards.
@@ -22,7 +22,7 @@ use crate::*;
 use core::ffi::{CStr, c_int, c_void};
 use core::marker::PhantomData;
 use core::mem::{ManuallyDrop, MaybeUninit};
-use core::ptr::{NonNull, null_mut};
+use core::ptr::NonNull;
 
 /// Proof that EG(exception) is set, the equivalent of RETURN_THROWS().
 #[must_use]
@@ -34,14 +34,14 @@ impl Thrown {
 	/// For functions that report failure by means of their return value.
 	#[inline(always)]
 	pub fn new() -> Self {
-		ZEND_ASSERT!(has_exception());
+		debug_assert!(has_exception());
 		Self(())
 	}
 }
 
 #[inline(always)]
 fn has_exception() -> bool {
-	unsafe { !EG!(exception).is_null() }
+	unsafe { !(*executor_globals()).exception.is_null() }
 }
 
 /// `if (EG(exception)) { RETURN_THROWS(); }`
@@ -132,6 +132,11 @@ impl ClassEntry {
 		Self(ce)
 	}
 
+	#[inline(always)]
+	pub fn as_ptr(self) -> *mut zend_class_entry {
+		self.0
+	}
+
 	pub fn Exception() -> Self {
 		unsafe { Self::from_ptr(zend_ce_exception) }
 	}
@@ -143,17 +148,12 @@ pub struct ZVal(zval);
 impl ZVal {
 	#[inline(always)]
 	pub fn null() -> Self {
-		let mut zv = zval_uninit();
-		zv.u1.type_info = IS_NULL;
-		Self(zv)
+		Self(zval::null())
 	}
 
-	/// ZVAL_EMPTY_ARRAY()
 	#[inline(always)]
 	pub fn empty_array() -> Self {
-		let mut zv = zval_uninit();
-		unsafe { ZVAL_EMPTY_ARRAY(&mut zv) };
-		Self(zv)
+		Self(zval::empty_array())
 	}
 
 	#[inline(always)]
@@ -168,19 +168,13 @@ impl ZVal {
 
 	#[inline(always)]
 	pub fn is_array(&self) -> bool {
-		unsafe { Z_TYPE_P(&self.0) == IS_ARRAY }
+		self.0.is_array()
 	}
 
 	/// The string, following a reference. None if it is not a string.
 	#[inline(always)]
 	pub fn deref_str(&self) -> Option<ZStr<'_>> {
-		unsafe {
-			let mut zv: *const zval = &self.0;
-			if Z_ISREF_P(zv) {
-				zv = Z_REFVAL_P(zv);
-			}
-			if Z_TYPE_P(zv) == IS_STRING { Some(ZStr::from_ptr(Z_STR_P(zv))) } else { None }
-		}
+		unsafe { self.0.deref().as_string().map(|s| ZStr::from_ptr(s)) }
 	}
 }
 
@@ -194,18 +188,14 @@ impl Drop for ZVal {
 impl From<zend_long> for ZVal {
 	#[inline(always)]
 	fn from(l: zend_long) -> Self {
-		let mut zv = zval_uninit();
-		unsafe { ZVAL_LONG(&mut zv, l) };
-		Self(zv)
+		Self(zval::long(l))
 	}
 }
 
 impl From<ZString> for ZVal {
 	#[inline(always)]
 	fn from(s: ZString) -> Self {
-		let mut zv = zval_uninit();
-		unsafe { ZVAL_STR(&mut zv, s.into_raw()) };
-		Self(zv)
+		Self(unsafe { zval::string(s.into_raw()) })
 	}
 }
 
@@ -236,14 +226,7 @@ impl<'a> ZStr<'a> {
 
 	#[inline(always)]
 	pub fn as_bytes(self) -> &'a [u8] {
-		unsafe { core::slice::from_raw_parts(ZSTR_VAL(self.0.as_ptr()).cast(), ZSTR_LEN(self.0.as_ptr())) }
-	}
-}
-
-impl Default for ZStr<'_> {
-	#[inline(always)]
-	fn default() -> Self {
-		unsafe { Self::from_ptr(zend_empty_string) }
+		unsafe { core::slice::from_raw_parts(zend_string::val(self.0.as_ptr()).cast(), (*self.0.as_ptr()).len) }
 	}
 }
 
@@ -298,7 +281,7 @@ impl ZStringBuilder {
 	#[inline(always)]
 	pub fn from_bytes(bytes: &[u8]) -> Self {
 		let mut builder = Self::new(bytes.len());
-		unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), ZSTR_VAL(builder.s.as_ptr()).cast(), bytes.len()) };
+		unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), zend_string::val(builder.s.as_ptr()).cast(), bytes.len()) };
 		builder.len = bytes.len();
 		builder
 	}
@@ -306,7 +289,7 @@ impl ZStringBuilder {
 	/// The part that is filled already.
 	#[inline(always)]
 	pub fn as_bytes_mut(&mut self) -> &mut [u8] {
-		unsafe { core::slice::from_raw_parts_mut(ZSTR_VAL(self.s.as_ptr()).cast(), self.len) }
+		unsafe { core::slice::from_raw_parts_mut(zend_string::val(self.s.as_ptr()).cast(), self.len) }
 	}
 
 	/// Has `fill` initialize the entire remaining part.
@@ -315,7 +298,7 @@ impl ZStringBuilder {
 	/// If `fill` returns Ok, then it must have initialized all of the bytes.
 	#[inline(always)]
 	pub unsafe fn fill_with<E>(&mut self, fill: impl FnOnce(&mut [MaybeUninit<u8>]) -> Result<(), E>) -> Result<(), E> {
-		fill(unsafe { bytes_from_raw_mut(ZSTR_VAL(self.s.as_ptr()).add(self.len).cast(), self.remaining()) })?;
+		fill(unsafe { bytes_from_raw_mut(zend_string::val(self.s.as_ptr()).add(self.len).cast(), self.remaining()) })?;
 		self.len = self.capacity;
 		Ok(())
 	}
@@ -323,7 +306,7 @@ impl ZStringBuilder {
 	#[inline(always)]
 	pub fn push<const N: usize>(&mut self, bytes: [u8; N]) {
 		assert!(self.remaining() >= N);
-		unsafe { ZSTR_VAL(self.s.as_ptr()).add(self.len).cast::<[u8; N]>().write_unaligned(bytes) };
+		unsafe { zend_string::val(self.s.as_ptr()).add(self.len).cast::<[u8; N]>().write_unaligned(bytes) };
 		self.len += N;
 	}
 
@@ -333,7 +316,7 @@ impl ZStringBuilder {
 		assert!(self.remaining() == 0);
 		let this = ManuallyDrop::new(self);
 		unsafe {
-			*ZSTR_VAL(this.s.as_ptr()).add(this.len) = 0;
+			*zend_string::val(this.s.as_ptr()).add(this.len) = 0;
 			ZString::from_raw(this.s.as_ptr())
 		}
 	}
@@ -358,53 +341,48 @@ impl<'a> ZArr<'a> {
 	}
 
 	#[inline(always)]
+	pub fn as_ptr(self) -> *mut HashTable {
+		self.0.as_ptr()
+	}
+
+	#[inline(always)]
 	pub fn len(self) -> u32 {
 		unsafe { zend_hash_num_elements(self.0.as_ptr()) }
 	}
 
-	/// The value at the given index if it has the expected type.
+	/// zend_hash_index_find()
 	#[inline(always)]
-	fn get(self, index: zend_ulong, expected_type: u32) -> Option<*mut zval> {
-		unsafe {
-			let zv = zend_hash_index_find(self.0.as_ptr(), index);
-			if zv.is_null() || Z_TYPE_P(zv) != expected_type { None } else { Some(zv) }
-		}
+	fn get(self, index: zend_ulong) -> Option<&'a zval> {
+		unsafe { zend_hash_index_find(self.0.as_ptr(), index).as_ref() }
 	}
+
+	/* The value at the given index if it has the expected type. */
 
 	#[inline(always)]
 	pub fn get_long(self, index: zend_ulong) -> Option<zend_long> {
-		self.get(index, IS_LONG).map(|zv| unsafe { Z_LVAL_P(zv) })
+		self.get(index)?.as_long()
 	}
 
 	#[inline(always)]
 	pub fn get_str(self, index: zend_ulong) -> Option<ZStr<'a>> {
-		self.get(index, IS_STRING).map(|zv| unsafe { ZStr::from_ptr(Z_STR_P(zv)) })
+		self.get(index)?.as_string().map(|s| unsafe { ZStr::from_ptr(s) })
 	}
 
 	#[inline(always)]
 	pub fn get_array(self, index: zend_ulong) -> Option<ZArr<'a>> {
-		self.get(index, IS_ARRAY).map(|zv| unsafe { ZArr::from_ptr(Z_ARRVAL_P(zv)) })
+		self.get(index)?.as_array().map(|ht| unsafe { ZArr::from_ptr(ht) })
 	}
 
 	/// A borrowed zval for C functions that only read from it. It must not be released.
 	#[inline(always)]
 	pub fn as_zval(self) -> ManuallyDrop<ZVal> {
-		let mut zv = zval_uninit();
-		unsafe { ZVAL_ARR(&mut zv, self.0.as_ptr()) };
-		ManuallyDrop::new(ZVal(zv))
+		ManuallyDrop::new(ZVal(zval::array(self.0.as_ptr())))
 	}
 
 	/// zend_array_dup()
 	#[inline(always)]
 	pub fn dup(self) -> ZArray {
 		unsafe { ZArray::from_raw(zend_array_dup(self.0.as_ptr())) }
-	}
-}
-
-impl Default for ZArr<'_> {
-	#[inline(always)]
-	fn default() -> Self {
-		unsafe { Self::from_ptr((&raw const zend_empty_array).cast_mut()) }
 	}
 }
 
@@ -442,9 +420,7 @@ impl ZArray {
 	/// `ht` must be a valid array with a reference count of 1. The reference is taken over.
 	#[inline(always)]
 	pub unsafe fn from_raw(ht: *mut HashTable) -> Self {
-		let mut zv = zval_uninit();
-		unsafe { ZVAL_ARR(&mut zv, ht) };
-		Self(ZVal(zv))
+		Self(ZVal(zval::array(ht)))
 	}
 
 	/// array_init()
@@ -455,12 +431,17 @@ impl ZArray {
 
 	#[inline(always)]
 	pub fn as_mut(&mut self) -> ZArrMut<'_> {
-		unsafe { ZArrMut::from_ptr(Z_ARRVAL_P(&self.0.0)) }
+		unsafe { ZArrMut::from_ptr(self.as_ptr()) }
 	}
 
 	#[inline(always)]
 	pub fn as_mut_ptr(&mut self) -> *mut zval {
 		self.0.as_mut_ptr()
+	}
+
+	#[inline(always)]
+	pub fn as_ptr(&self) -> *mut HashTable {
+		unsafe { self.0.0.value.arr }
 	}
 }
 
@@ -483,7 +464,7 @@ impl<'a> ZObj<'a> {
 
 	#[inline(always)]
 	pub fn to_owned(self) -> ZObject {
-		unsafe { GC_ADDREF(self.as_ptr()) };
+		unsafe { (*self.as_ptr()).gc.add_ref() };
 		ZObject(self.0)
 	}
 
@@ -503,19 +484,17 @@ impl<'a> ZObj<'a> {
 	/// zend_read_property(), None if the property is not initialized or not an object.
 	#[inline(always)]
 	pub fn read_property_object(self, scope: ClassEntry, name: &CStr) -> Option<ZObject> {
-		let mut rv = zval_uninit();
+		let mut rv = zval::undef();
 		unsafe {
 			let zv = zend_read_property(scope.0, self.as_ptr(), name.as_ptr(), name.count_bytes(), /* silent */ true, &mut rv);
-			if Z_TYPE_P(zv) == IS_OBJECT { Some(ZObj::from_ptr(Z_OBJ_P(zv)).to_owned()) } else { None }
+			(*zv).as_object().map(|object| ZObj::from_ptr(object).to_owned())
 		}
 	}
 
 	/// zend_update_property()
 	#[inline(always)]
 	pub fn update_property(self, scope: ClassEntry, name: &CStr, value: ZObj) -> ZResult<()> {
-		let mut zv = zval_uninit();
-		zv.value.obj = value.as_ptr();
-		zv.u1.type_info = IS_OBJECT_EX;
+		let mut zv = zval::object(value.as_ptr());
 		/* Adds a reference on its own. */
 		unsafe { zend_update_property(scope.0, self.as_ptr(), name.as_ptr(), name.count_bytes(), &mut zv) };
 		check_exception()
@@ -529,11 +508,11 @@ impl ZObject {
 	/// object_init_ex()
 	#[inline(always)]
 	pub fn new(ce: ClassEntry) -> ZResult<Self> {
-		let mut zv = zval_uninit();
+		let mut zv = zval::undef();
 		if unsafe { object_init_ex(&mut zv, ce.0) } == FAILURE {
 			return Err(Thrown::new());
 		}
-		Ok(Self(unsafe { NonNull::new_unchecked(Z_OBJ_P(&zv)) }))
+		Ok(Self(unsafe { NonNull::new_unchecked(zv.value.obj) }))
 	}
 
 	#[inline(always)]
@@ -545,7 +524,7 @@ impl ZObject {
 impl Drop for ZObject {
 	#[inline(always)]
 	fn drop(&mut self) {
-		unsafe { OBJ_RELEASE(self.0.as_ptr()) }
+		unsafe { zend_object_release(self.0.as_ptr()) }
 	}
 }
 
@@ -567,155 +546,11 @@ impl ZMethod<'_> {
 	/// `object` must be an instance of the class that the method belongs to.
 	#[inline(always)]
 	pub unsafe fn call(self, object: ZObj) -> ZResult<ZVal> {
-		let mut retval = ZVal(zval_uninit());
+		let mut retval = ZVal(zval::undef());
 		unsafe { zend_call_known_instance_method_with_0_params(self.0.as_ptr(), object.as_ptr(), &mut retval.0) };
 		check_exception()?;
 		Ok(retval)
 	}
-}
-
-/// The arguments of the current call. They can be parsed only once: Doing so might replace
-/// an argument, invalidating everything that was obtained from it.
-pub struct Args<'a>(*mut zend_execute_data, PhantomData<&'a zend_execute_data>);
-
-impl<'a> Args<'a> {
-	/// ZEND_NUM_ARGS()
-	#[inline(always)]
-	pub fn len(&self) -> u32 {
-		unsafe { ZEND_NUM_ARGS(self.0) }
-	}
-
-	/// ZEND_PARSE_PARAMETERS_NONE()
-	#[inline(always)]
-	pub fn none(self) -> ZResult<()> {
-		if self.len() != 0 {
-			unsafe { zend_wrong_parameters_none_error() };
-			return Err(Thrown::new());
-		}
-		Ok(())
-	}
-
-	/// Use PARSE_ARGS!() instead.
-	#[doc(hidden)]
-	#[inline(always)]
-	pub fn start(self, min: u32, max: u32) -> ArgsParser<'a> {
-		ArgsParser(unsafe { ZendParseParameters::start(self.0, min, max) }, PhantomData)
-	}
-}
-
-#[doc(hidden)]
-pub struct ArgsParser<'a>(ZendParseParameters, PhantomData<&'a zend_execute_data>);
-
-pub enum StrOrLong<'a> {
-	Str(ZStr<'a>),
-	Long(zend_long),
-}
-
-impl<'a> ArgsParser<'a> {
-	#[inline(always)]
-	pub fn check_count(&mut self) -> bool {
-		unsafe { self.0.check_count() }
-	}
-
-	#[inline(always)]
-	pub fn end(self) -> ZResult<()> {
-		if unsafe { self.0.end() } { Ok(()) } else { Err(Thrown::new()) }
-	}
-
-	#[inline(always)]
-	pub fn Z_PARAM_OPTIONAL(&mut self) -> bool {
-		unsafe { self.0.Z_PARAM_OPTIONAL() }
-	}
-
-	#[inline(always)]
-	pub fn Z_PARAM_LONG(&mut self, dest: &mut zend_long) -> bool {
-		unsafe { self.0.Z_PARAM_LONG(dest) }
-	}
-
-	#[inline(always)]
-	pub fn Z_PARAM_LONG_OR_NULL(&mut self, dest: &mut Option<zend_long>) -> bool {
-		let (mut long, mut is_null) = (0, true);
-		let parsed = unsafe { self.0.Z_PARAM_LONG_OR_NULL(&mut long, &mut is_null) };
-		if parsed {
-			*dest = if is_null { None } else { Some(long) };
-		}
-		parsed
-	}
-
-	#[inline(always)]
-	pub fn Z_PARAM_DOUBLE(&mut self, dest: &mut f64) -> bool {
-		unsafe { self.0.Z_PARAM_DOUBLE(dest) }
-	}
-
-	/* The argument owns a reference to the value for the duration of the call. This makes
-	 * the from_ptr() of the methods below valid. */
-
-	#[inline(always)]
-	pub fn Z_PARAM_STR(&mut self, dest: &mut ZStr<'a>) -> bool {
-		let mut str = null_mut();
-		let parsed = unsafe { self.0.Z_PARAM_STR(&mut str) };
-		if parsed {
-			*dest = unsafe { ZStr::from_ptr(str) };
-		}
-		parsed
-	}
-
-	#[inline(always)]
-	pub fn Z_PARAM_ARRAY(&mut self, dest: &mut ZArr<'a>) -> bool {
-		let mut ht = null_mut();
-		let parsed = unsafe { self.0.Z_PARAM_ARRAY_HT(&mut ht) };
-		if parsed {
-			*dest = unsafe { ZArr::from_ptr(ht) };
-		}
-		parsed
-	}
-
-	#[inline(always)]
-	pub fn Z_PARAM_OBJECT_OF_CLASS_OR_NULL(&mut self, dest: &mut Option<ZObj<'a>>, ce: ClassEntry) -> bool {
-		let mut zv: *mut zval = null_mut();
-		let parsed = unsafe { self.0.Z_PARAM_OBJECT_OF_CLASS_OR_NULL(&mut zv, ce.0) };
-		if parsed {
-			*dest = if zv.is_null() { None } else { Some(unsafe { ZObj::from_ptr(Z_OBJ_P(zv)) }) };
-		}
-		parsed
-	}
-
-	/// The case is returned as one of the generated ZEND_ENUM_* constants.
-	#[inline(always)]
-	pub fn Z_PARAM_ENUM(&mut self, dest: &mut c_int, ce: ClassEntry) -> bool {
-		unsafe { self.0.Z_PARAM_ENUM(dest, ce.0) }
-	}
-
-	#[inline(always)]
-	pub fn Z_PARAM_STR_OR_LONG_OR_NULL(&mut self, dest: &mut Option<StrOrLong<'a>>) -> bool {
-		let (mut str, mut long, mut is_null) = (null_mut(), 0, true);
-		if !unsafe { self.0.Z_PARAM_STR_OR_LONG_OR_NULL(&mut str, &mut long, &mut is_null) } {
-			return false;
-		}
-		*dest = if is_null {
-			None
-		} else if str.is_null() {
-			Some(StrOrLong::Long(long))
-		} else {
-			Some(StrOrLong::Str(unsafe { ZStr::from_ptr(str) }))
-		};
-		true
-	}
-}
-
-/// ZEND_PARSE_PARAMETERS_START() to ZEND_PARSE_PARAMETERS_END() for `Args`.
-#[macro_export]
-macro_rules! PARSE_ARGS {
-	($args:ident, $min:expr, $max:expr, {
-		$( $z_param:ident($($arg:expr),*); )*
-	}) => {{
-		let mut zpp = $args.start($min, $max);
-		'zpp: {
-			if !zpp.check_count() { break 'zpp; }
-			$( if !zpp.$z_param($($arg),*) { break 'zpp; } )*
-		}
-		zpp.end()
-	}};
 }
 
 /// A type that $this can be converted to.
@@ -741,28 +576,28 @@ impl IntoReturnValue for () {
 impl IntoReturnValue for zend_long {
 	#[inline(always)]
 	unsafe fn write(self, return_value: *mut zval) {
-		unsafe { ZVAL_LONG(return_value, self) }
+		unsafe { (*return_value).set(zval::long(self)) }
 	}
 }
 
 impl IntoReturnValue for f64 {
 	#[inline(always)]
 	unsafe fn write(self, return_value: *mut zval) {
-		unsafe { ZVAL_DOUBLE(return_value, self) }
+		unsafe { (*return_value).set(zval::double(self)) }
 	}
 }
 
 impl IntoReturnValue for ZString {
 	#[inline(always)]
 	unsafe fn write(self, return_value: *mut zval) {
-		unsafe { ZVAL_STR(return_value, self.into_raw()) }
+		unsafe { (*return_value).set(zval::string(self.into_raw())) }
 	}
 }
 
 impl IntoReturnValue for ZVal {
 	#[inline(always)]
 	unsafe fn write(self, return_value: *mut zval) {
-		unsafe { ZVAL_COPY_VALUE(return_value, &self.into_raw()) }
+		unsafe { (*return_value).set(self.into_raw()) }
 	}
 }
 
@@ -782,8 +617,10 @@ pub unsafe fn call_function<'a, R: IntoReturnValue>(
 	return_value: *mut zval,
 	function: impl FnOnce(Args<'a>) -> ZResult<R>,
 ) {
-	if let Ok(result) = function(Args(execute_data, PhantomData)) {
-		unsafe { result.write(return_value) };
+	unsafe {
+		if let Ok(result) = function(Args::from_ptr(execute_data)) {
+			result.write(return_value);
+		}
 	}
 }
 
@@ -797,17 +634,17 @@ pub unsafe fn call_method<'a, T: FromThis, R: IntoReturnValue>(
 	method: impl FnOnce(T, Args<'a>) -> ZResult<R>,
 ) {
 	unsafe {
-		let this = T::from_this(Z_OBJ_P(ZEND_THIS(execute_data)));
-		if let Ok(result) = method(this, Args(execute_data, PhantomData)) {
+		let this = T::from_this((*execute_data).this_object());
+		if let Ok(result) = method(this, Args::from_ptr(execute_data)) {
 			result.write(return_value);
 		}
 	}
 }
 
-/// Defines a method with a body that is safe Rust. The arginfo guarantees that the method
+/// PHP_METHOD(): Defines a method with a body that is safe Rust. The arginfo guarantees that the method
 /// is registered with the class in its name, `$this_type` needs to match that class.
 #[macro_export]
-macro_rules! PHP_METHOD {
+macro_rules! php_method {
 	(fn $name:ident($this:ident: $this_type:ty, $args:ident: Args) -> $result:ty $body:block) => {
 		#[unsafe(no_mangle)]
 		pub unsafe extern "C" fn $name(
@@ -822,9 +659,9 @@ macro_rules! PHP_METHOD {
 	};
 }
 
-/// Defines a function with a body that is safe Rust.
+/// PHP_FUNCTION(): Defines a function with a body that is safe Rust.
 #[macro_export]
-macro_rules! PHP_FUNCTION {
+macro_rules! php_function {
 	(fn $name:ident($args:ident: Args) -> $result:ty $body:block) => {
 		#[unsafe(no_mangle)]
 		pub unsafe extern "C" fn $name(

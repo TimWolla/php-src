@@ -22,7 +22,7 @@ impl Write for Stderr {
 	}
 }
 
-/// A Rust panic is a bug in PHP. Treat it like a failing ZEND_ASSERT(): abort() without
+/// A Rust panic is a bug in PHP. Treat it like a failing ZEND_ASSERT() in C: abort() without
 /// running any further PHP code. It must not become a zend_bailout(), because the state
 /// of the engine is unknown.
 #[panic_handler]

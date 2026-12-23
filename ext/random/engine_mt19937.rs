@@ -237,16 +237,11 @@ pub fn seed_default(state: &mut Mt19937) {
 /* }}} */
 
 /* {{{ Random\Engine\Mt19937::__construct() */
-PHP_METHOD! {
+php_method! {
 	fn zim_Random_Engine_Mt19937___construct(this: EngineThis<Mt19937>, args: Args) -> () {
-		let mut seed: Option<zend_long> = None;
-		let mut mode = MT_RAND_MT19937 as zend_long;
-
-		PARSE_ARGS!(args, 0, 2, {
-			Z_PARAM_OPTIONAL();
-			Z_PARAM_LONG_OR_NULL(&mut seed);
-			Z_PARAM_LONG(&mut mode);
-		})?;
+		let mut args = args.parse(0..=2)?;
+		let seed: Option<zend_long> = args.optional(None)?;
+		let mode: zend_long = args.optional(MT_RAND_MT19937 as zend_long)?;
 
 		const MODE_MT19937: zend_long = MT_RAND_MT19937 as zend_long;
 		const MODE_PHP: zend_long = MT_RAND_PHP as zend_long;
@@ -278,7 +273,7 @@ PHP_METHOD! {
 /* }}} */
 
 /* {{{ Random\Engine\Mt19937::generate() */
-PHP_METHOD! {
+php_method! {
 	fn zim_Random_Engine_Mt19937_generate(this: AnyEngineThis, args: Args) -> ZString {
 		args.none()?;
 
@@ -297,7 +292,7 @@ PHP_METHOD! {
 /* }}} */
 
 /* {{{ Random\Engine\Mt19937::__serialize() */
-PHP_METHOD! {
+php_method! {
 	fn zim_Random_Engine_Mt19937___serialize(this: AnyEngineThis, args: Args) -> ZArray {
 		args.none()?;
 
@@ -319,13 +314,10 @@ PHP_METHOD! {
 /* }}} */
 
 /* {{{ Random\Engine\Mt19937::__unserialize() */
-PHP_METHOD! {
+php_method! {
 	fn zim_Random_Engine_Mt19937___unserialize(this: AnyEngineThis, args: Args) -> () {
-		let mut d = ZArr::default();
-
-		PARSE_ARGS!(args, 1, 1, {
-			Z_PARAM_ARRAY(&mut d);
-		})?;
+		let mut args = args.parse(1..=1)?;
+		let d: ZArr = args.required()?;
 
 		/* Verify the expected number of elements, this implicitly ensures that no additional elements are present. */
 		if d.len() != 2 {
@@ -354,7 +346,7 @@ PHP_METHOD! {
 /* }}} */
 
 /* {{{ Random\Engine\Mt19937::__debugInfo() */
-PHP_METHOD! {
+php_method! {
 	fn zim_Random_Engine_Mt19937___debugInfo(this: AnyEngineThis, args: Args) -> ZArray {
 		args.none()?;
 

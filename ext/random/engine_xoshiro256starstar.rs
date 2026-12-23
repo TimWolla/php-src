@@ -138,7 +138,7 @@ impl SerializableAlgo for Xoshiro256StarStar {
 pub static php_random_algo_xoshiro256starstar: php_random_algo = php_random_algo_serializable_for::<Xoshiro256StarStar>();
 
 /* {{{ Random\Engine\Xoshiro256StarStar::jump() */
-PHP_METHOD! {
+php_method! {
 	fn zim_Random_Engine_Xoshiro256StarStar_jump(this: EngineThis<Xoshiro256StarStar>, args: Args) -> () {
 		args.none()?;
 
@@ -150,7 +150,7 @@ PHP_METHOD! {
 /* }}} */
 
 /* {{{ Random\Engine\Xoshiro256StarStar::jumpLong() */
-PHP_METHOD! {
+php_method! {
 	fn zim_Random_Engine_Xoshiro256StarStar_jumpLong(this: EngineThis<Xoshiro256StarStar>, args: Args) -> () {
 		args.none()?;
 
@@ -162,14 +162,10 @@ PHP_METHOD! {
 /* }}} */
 
 /* {{{ Random\Engine\Xoshiro256StarStar::__construct */
-PHP_METHOD! {
+php_method! {
 	fn zim_Random_Engine_Xoshiro256StarStar___construct(this: EngineThis<Xoshiro256StarStar>, args: Args) -> () {
-		let mut seed = None;
-
-		PARSE_ARGS!(args, 0, 1, {
-			Z_PARAM_OPTIONAL();
-			Z_PARAM_STR_OR_LONG_OR_NULL(&mut seed);
-		})?;
+		let mut args = args.parse(0..=1)?;
+		let seed: Option<StrOrLong> = args.optional(None)?;
 
 		let state = this.state();
 

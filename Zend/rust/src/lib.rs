@@ -13,8 +13,11 @@
 //! Bindings to the Zend Engine for use by the parts of PHP that are written in Rust.
 //!
 //! Everything that is a real symbol comes from bindgen (`bindings`). Macros and
-//! `static inline` functions do not exist as symbols and are ported by hand. They keep
-//! their C names and live in a module named after the header they are defined in.
+//! `static inline` functions do not exist as symbols and are ported by hand. They live in a
+//! module named after the header they are defined in. Functions keep their name. Macros become
+//! a method or a function with a name following the Rust conventions, the documentation
+//! mentions the C name: `Z_LVAL_P(zv)` is `(*zv).as_long()`, `ZEND_ASSERT()` is
+//! `debug_assert!()`. Constants keep their name.
 //!
 //! This crate is `no_std` and does not link `alloc`. There is no Rust heap: The only way
 //! to allocate is `emalloc!()` and friends, thus `memory_limit` always applies.
@@ -37,6 +40,7 @@ mod bindings {
 	include!(env!("PHP_RUST_BINDINGS"));
 }
 
+mod args;
 mod panic;
 mod safe;
 mod zend_API;
@@ -49,9 +53,13 @@ mod zend_portability;
 mod zend_string_h;
 mod zend_types;
 
+pub use args::*;
 pub use bindings::*;
 pub use safe::*;
 pub use zend_API::*;
+/* Takes precedence over the static of the same name in the bindings. */
+pub use zend_globals_macros::executor_globals;
+#[cfg(zts)]
+pub use zend_globals_macros::tsrmg_bulk;
 pub use zend_objects_API::*;
 pub use zend_string_h::*;
-pub use zend_types::*;

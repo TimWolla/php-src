@@ -61,7 +61,7 @@ fn bytes_insecure(state: &mut php_random_bytes_insecure_state_for_zend, bytes: &
 
 	for chunk in bytes.chunks_mut(8) {
 		let result = state.xoshiro256starstar_state.generate();
-		ZEND_ASSERT!(result.size == 8 && size_of_val(&result.result) == 8);
+		debug_assert!(result.size == 8 && size_of_val(&result.result) == 8);
 		for (dest, byte) in chunk.iter_mut().zip(result.result.to_ne_bytes()) {
 			dest.write(byte);
 		}

@@ -297,12 +297,12 @@ unsafe extern "C" fn engine_common_clone_object(object: *mut zend_object) -> *mu
 fn default_status() -> *mut php_random_status_state_mt19937 {
 	/* SAFETY: Nothing in here runs userland code or calls back into this function. */
 	unsafe {
-		let state = &raw mut RANDOM_G!(mt19937);
+		let state = &raw mut (*globals()).mt19937;
 
-		if !RANDOM_G!(mt19937_seeded) {
+		if !(*globals()).mt19937_seeded {
 			(*state).mode = MT_RAND_MT19937;
 			seed_default(&mut *state);
-			RANDOM_G!(mt19937_seeded) = true;
+			(*globals()).mt19937_seeded = true;
 		}
 
 		state
@@ -381,17 +381,17 @@ pub fn hex2bin(hexstr: &[u8], dest: &mut [u8]) -> bool {
 
 /* {{{ php_combined_lcg */
 fn combined_lcg() -> f64 {
-	if unsafe { !RANDOM_G!(combined_lcg_seeded) } {
+	if unsafe { !(*globals()).combined_lcg_seeded } {
 		let seed: u64 = php_random_value_silent().unwrap_or_else(|_| generate_fallback_seed());
 
 		unsafe {
-			RANDOM_G!(combined_lcg) = [(seed & 0xffffffff) as i32, (seed >> 32) as i32];
-			RANDOM_G!(combined_lcg_seeded) = true;
+			(*globals()).combined_lcg = [(seed & 0xffffffff) as i32, (seed >> 32) as i32];
+			(*globals()).combined_lcg_seeded = true;
 		}
 	}
 
 	/* SAFETY: No other function that accesses it is called below. */
-	let state = unsafe { &mut *&raw mut RANDOM_G!(combined_lcg) };
+	let state = unsafe { &mut (*globals()).combined_lcg };
 
 	/*
 	 * combinedLCG() returns a pseudo random number in the range of (0, 1).
@@ -402,7 +402,8 @@ fn combined_lcg() -> f64 {
 	 *
 	 * see: https://library.sciencemadness.org/lanl1_a/lib-www/numerica/f7-1.pdf
 	 */
-	const fn PHP_COMBINED_LCG_MODMULT(a: i32, b: i32, c: i32, m: i32, mut s: i32) -> i32 {
+	/* PHP_COMBINED_LCG_MODMULT() */
+	const fn combined_lcg_modmult(a: i32, b: i32, c: i32, m: i32, mut s: i32) -> i32 {
 		let q = s / a;
 		s = b * (s - a * q) - c * q;
 		if s < 0 {
@@ -412,9 +413,9 @@ fn combined_lcg() -> f64 {
 	}
 
 	/* state[0] = (state[0] * 40014) % 2147483563; */
-	state[0] = PHP_COMBINED_LCG_MODMULT(53668, 40014, 12211, 2147483563, state[0]);
+	state[0] = combined_lcg_modmult(53668, 40014, 12211, 2147483563, state[0]);
 	/* state[1] = (state[1] * 40692) % 2147483399; */
-	state[1] = PHP_COMBINED_LCG_MODMULT(52774, 40692, 3791, 2147483399, state[1]);
+	state[1] = combined_lcg_modmult(52774, 40692, 3791, 2147483399, state[1]);
 
 	let mut z = state[0] - state[1];
 	if z < 1 {
@@ -459,7 +460,7 @@ fn mt_rand_common(min: zend_long, max: zend_long) -> zend_long {
 /* }}} */
 
 /* {{{ Returns a value from the combined linear congruential generator */
-PHP_FUNCTION! {
+php_function! {
 	fn zif_lcg_value(args: Args) -> f64 {
 		args.none()?;
 
@@ -469,36 +470,31 @@ PHP_FUNCTION! {
 /* }}} */
 
 /* {{{ Seeds Mersenne Twister random number generator */
-PHP_FUNCTION! {
+php_function! {
 	fn zif_mt_srand(args: Args) -> () {
-		let mut seed: Option<zend_long> = None;
-		let mut mode = MT_RAND_MT19937 as zend_long;
-
-		PARSE_ARGS!(args, 0, 2, {
-			Z_PARAM_OPTIONAL();
-			Z_PARAM_LONG_OR_NULL(&mut seed);
-			Z_PARAM_LONG(&mut mode);
-		})?;
+		let mut args = args.parse(0..=2)?;
+		let seed: Option<zend_long> = args.optional(None)?;
+		let mode: zend_long = args.optional(MT_RAND_MT19937 as zend_long)?;
 
 		const MODE_PHP: zend_long = MT_RAND_PHP as zend_long;
 		match mode {
 			MODE_PHP => {
-				unsafe { RANDOM_G!(mt19937).mode = MT_RAND_PHP };
+				unsafe { (*globals()).mt19937.mode = MT_RAND_PHP };
 				/* Might run userland code. */
 				deprecated(c"The MT_RAND_PHP variant of Mt19937 is deprecated");
 			}
 			_ => {
-				unsafe { RANDOM_G!(mt19937).mode = MT_RAND_MT19937 };
+				unsafe { (*globals()).mt19937.mode = MT_RAND_MT19937 };
 			}
 		}
 
 		/* SAFETY: Seeding does not run userland code and does not access the default state. */
-		let state = unsafe { &mut *&raw mut RANDOM_G!(mt19937) };
+		let state = unsafe { &mut (*globals()).mt19937 };
 		match seed {
 			None => seed_default(state),
 			Some(seed) => seed32(state, seed as u64 as u32),
 		}
-		unsafe { RANDOM_G!(mt19937_seeded) = true };
+		unsafe { (*globals()).mt19937_seeded = true };
 
 		Ok(())
 	}
@@ -506,20 +502,16 @@ PHP_FUNCTION! {
 /* }}} */
 
 /* {{{ Returns a random number from Mersenne Twister */
-PHP_FUNCTION! {
+php_function! {
 	fn zif_mt_rand(args: Args) -> zend_long {
-		let mut min: zend_long = 0;
-		let mut max: zend_long = 0;
-
 		if args.len() == 0 {
 			/* genrand_int31 in mt19937ar.c performs a right shift */
 			return Ok((mt_rand() >> 1) as zend_long);
 		}
 
-		PARSE_ARGS!(args, 2, 2, {
-			Z_PARAM_LONG(&mut min);
-			Z_PARAM_LONG(&mut max);
-		})?;
+		let mut args = args.parse(2..=2)?;
+		let min: zend_long = args.required()?;
+		let max: zend_long = args.required()?;
 
 		if max < min {
 			return Err(argument_value_error(2, c"must be greater than or equal to argument #1 ($min)"));
@@ -531,7 +523,7 @@ PHP_FUNCTION! {
 /* }}} */
 
 /* {{{ Returns the maximum value a random number from Mersenne Twister can have */
-PHP_FUNCTION! {
+php_function! {
 	fn zif_mt_getrandmax(args: Args) -> zend_long {
 		args.none()?;
 
@@ -545,20 +537,16 @@ PHP_FUNCTION! {
 /* }}} */
 
 /* {{{ Returns a random number from Mersenne Twister */
-PHP_FUNCTION! {
+php_function! {
 	fn zif_rand(args: Args) -> zend_long {
-		let mut min: zend_long = 0;
-		let mut max: zend_long = 0;
-
 		if args.len() == 0 {
 			/* genrand_int31 in mt19937ar.c performs a right shift */
 			return Ok((mt_rand() >> 1) as zend_long);
 		}
 
-		PARSE_ARGS!(args, 2, 2, {
-			Z_PARAM_LONG(&mut min);
-			Z_PARAM_LONG(&mut max);
-		})?;
+		let mut args = args.parse(2..=2)?;
+		let min: zend_long = args.required()?;
+		let max: zend_long = args.required()?;
 
 		if max < min {
 			return Ok(mt_rand_common(max, min));
@@ -570,13 +558,10 @@ PHP_FUNCTION! {
 /* }}} */
 
 /* {{{ Return an arbitrary length of pseudo-random bytes as binary string */
-PHP_FUNCTION! {
+php_function! {
 	fn zif_random_bytes(args: Args) -> ZString {
-		let mut size: zend_long = 0;
-
-		PARSE_ARGS!(args, 1, 1, {
-			Z_PARAM_LONG(&mut size);
-		})?;
+		let mut args = args.parse(1..=1)?;
+		let size: zend_long = args.required()?;
 
 		if size < 1 {
 			return Err(argument_value_error(1, c"must be greater than 0"));
@@ -593,15 +578,11 @@ PHP_FUNCTION! {
 /* }}} */
 
 /* {{{ Return an arbitrary pseudo-random integer */
-PHP_FUNCTION! {
+php_function! {
 	fn zif_random_int(args: Args) -> zend_long {
-		let mut min: zend_long = 0;
-		let mut max: zend_long = 0;
-
-		PARSE_ARGS!(args, 2, 2, {
-			Z_PARAM_LONG(&mut min);
-			Z_PARAM_LONG(&mut max);
-		})?;
+		let mut args = args.parse(2..=2)?;
+		let min: zend_long = args.required()?;
+		let max: zend_long = args.required()?;
 
 		if min > max {
 			return Err(argument_value_error(1, c"must be less than or equal to argument #2 ($max)"));
@@ -617,7 +598,7 @@ struct Sha1(MaybeUninit<PHP_SHA1_CTX>);
 impl Sha1 {
 	fn new() -> Self {
 		let mut context = MaybeUninit::uninit();
-		unsafe { PHP_SHA1Init(context.as_mut_ptr()) };
+		unsafe { PHP_SHA1InitArgs(context.as_mut_ptr(), null_mut()) };
 		Self(context)
 	}
 
@@ -696,7 +677,7 @@ pub fn generate_fallback_seed_ex(state: &mut php_random_fallback_seed_state) -> 
 
 pub fn generate_fallback_seed() -> u64 {
 	/* SAFETY: It is not accessed by anything else that is called there. */
-	generate_fallback_seed_ex(unsafe { &mut *&raw mut RANDOM_G!(fallback_seed_state) })
+	generate_fallback_seed_ex(unsafe { &mut (*globals()).fallback_seed_state })
 }
 
 /* {{{ PHP_GINIT_FUNCTION */
@@ -802,8 +783,8 @@ pub unsafe extern "C" fn zm_shutdown_random(_type: c_int, _module_number: c_int)
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zm_activate_random(_type: c_int, _module_number: c_int) -> zend_result {
 	unsafe {
-		RANDOM_G!(combined_lcg_seeded) = false;
-		RANDOM_G!(mt19937_seeded) = false;
+		(*globals()).combined_lcg_seeded = false;
+		(*globals()).mt19937_seeded = false;
 	}
 
 	SUCCESS

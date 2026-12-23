@@ -37,30 +37,28 @@ use zend::*;
 pub const PHP_MT_RAND_MAX: zend_long = PHP_RUST_PHP_MT_RAND_MAX as zend_long; /* (1<<31) - 1 */
 
 pub unsafe fn php_random_engine_from_obj(object: *mut zend_object) -> *mut php_random_engine {
-	unsafe { ZEND_CONTAINER_OF!(object, php_random_engine, std) }
+	unsafe { container_of!(object, php_random_engine, std) }
 }
 
 pub unsafe fn php_random_randomizer_from_obj(
 	object: *mut zend_object,
 ) -> *mut php_random_randomizer {
-	unsafe { ZEND_CONTAINER_OF!(object, php_random_randomizer, std) }
+	unsafe { container_of!(object, php_random_randomizer, std) }
 }
 
+/// RANDOM_G(): `(*globals()).mt19937`
 #[cfg(not(zts))]
-macro_rules! RANDOM_G {
-	($member:ident) => {
-		(*&raw mut zend::random_globals).$member
-	};
+#[inline(always)]
+pub fn globals() -> *mut zend_random_globals {
+	&raw mut random_globals
 }
 
+/// RANDOM_G(): `(*globals()).mt19937`
 #[cfg(zts)]
-macro_rules! RANDOM_G {
-	($member:ident) => {
-		(*zend::TSRMG_BULK(zend::random_globals_id).cast::<zend::zend_random_globals>()).$member
-	};
+#[inline(always)]
+pub fn globals() -> *mut zend_random_globals {
+	unsafe { tsrmg_bulk(random_globals_id).cast() }
 }
-
-pub(crate) use RANDOM_G;
 
 /* Safe wrappers without an equivalent in C. */
 
@@ -98,7 +96,7 @@ impl Engine<'_> {
 	/// `engine.algo->serialize(engine.state, data)` was successful.
 	#[inline(always)]
 	pub fn serialize(self, data: &mut ZArray) -> Option<bool> {
-		unsafe { Some(((*self.0.algo).serialize?)(self.0.state, Z_ARRVAL_P(data.as_mut_ptr()))) }
+		unsafe { Some(((*self.0.algo).serialize?)(self.0.state, data.as_ptr())) }
 	}
 
 	/// `engine.algo->unserialize(engine.state, data)`
@@ -106,7 +104,7 @@ impl Engine<'_> {
 	pub fn unserialize(self, data: ZArr) -> bool {
 		unsafe {
 			match (*self.0.algo).unserialize {
-				Some(unserialize) => unserialize(self.0.state, Z_ARRVAL_P(data.as_zval().as_mut_ptr())),
+				Some(unserialize) => unserialize(self.0.state, data.as_ptr()),
 				None => false,
 			}
 		}
@@ -310,9 +308,51 @@ class_entries! {
 	RandomizerClass => random_ce_Random_Randomizer,
 	EngineClass => random_ce_Random_Engine,
 	SecureClass => random_ce_Random_Engine_Secure,
-	IntervalBoundary => random_ce_Random_IntervalBoundary,
+	IntervalBoundaryClass => random_ce_Random_IntervalBoundary,
 	RandomException => random_ce_Random_RandomException,
 	BrokenRandomEngineError => random_ce_Random_BrokenRandomEngineError,
+}
+
+/// An argument that is an instance of Random\Engine.
+pub struct EngineObject<'a>(pub ZObj<'a>);
+
+impl<'a> FromArg<'a> for EngineObject<'a> {
+	#[inline(always)]
+	fn expected() -> Expected {
+		Expected::ObjectOf(EngineClass())
+	}
+
+	#[inline(always)]
+	fn from_arg(arg: Arg<'a>) -> Option<Self> {
+		arg.object_of(EngineClass()).map(Self)
+	}
+}
+
+/// Random\IntervalBoundary
+#[derive(Clone, Copy)]
+pub enum IntervalBoundary {
+	ClosedOpen,
+	ClosedClosed,
+	OpenClosed,
+	OpenOpen,
+}
+
+impl FromArg<'_> for IntervalBoundary {
+	#[inline(always)]
+	fn expected() -> Expected {
+		Expected::ObjectOf(IntervalBoundaryClass())
+	}
+
+	#[inline(always)]
+	fn from_arg(arg: Arg) -> Option<Self> {
+		Some(match arg.enum_case_id(IntervalBoundaryClass())? as zend_enum_Random_IntervalBoundary {
+			ZEND_ENUM_Random_IntervalBoundary_ClosedOpen => Self::ClosedOpen,
+			ZEND_ENUM_Random_IntervalBoundary_ClosedClosed => Self::ClosedClosed,
+			ZEND_ENUM_Random_IntervalBoundary_OpenClosed => Self::OpenClosed,
+			ZEND_ENUM_Random_IntervalBoundary_OpenOpen => Self::OpenOpen,
+			_ => unreachable!(),
+		})
+	}
 }
 
 /// php_random_bin2hex_le()

@@ -38,10 +38,10 @@ pub unsafe fn zend_object_alloc(obj_size: usize, ce: *const zend_class_entry) ->
 }
 
 #[inline(always)]
-pub unsafe fn OBJ_RELEASE(obj: *mut zend_object) {
-	if GC_DELREF(obj) == 0 {
+pub unsafe fn zend_object_release(obj: *mut zend_object) {
+	if (*obj).gc.del_ref() == 0 {
 		zend_objects_store_del(obj);
-	} else if GC_MAY_LEAK(obj) {
+	} else if (*obj).gc.may_leak() {
 		gc_possible_root(obj.cast());
 	}
 }

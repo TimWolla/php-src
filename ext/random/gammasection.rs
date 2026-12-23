@@ -28,8 +28,6 @@ use zend::{assert_matches_header, php_random_algo_with_state};
  * https://doi.org/10.1145/3503512
  */
 
-const DBL_MAX: f64 = f64::MAX;
-
 /* There are no hexadecimal floating point literals in Rust: 0x1p+2 and 0x1p-2. */
 const P2: f64 = 4.0;
 const M2: f64 = 0.25;
@@ -48,11 +46,11 @@ fn ceil(x: f64) -> f64 {
 }
 
 fn gamma_low(x: f64) -> f64 {
-	x - nextafter(x, -DBL_MAX)
+	x - nextafter(x, -f64::MAX)
 }
 
 fn gamma_high(x: f64) -> f64 {
-	nextafter(x, DBL_MAX) - x
+	nextafter(x, f64::MAX) - x
 }
 
 fn gamma_max(x: f64, y: f64) -> f64 {
@@ -77,7 +75,7 @@ fn ceilint(a: f64, b: f64, g: f64) -> u64 {
 	let si = ceil(s);
 
 	/* Casting an out of range float is UB in C, but saturates in Rust. This is
-	 * reachable: For min = max = -DBL_MAX s is NaN, which is cast to 0 in Rust
+	 * reachable: For min = max = -f64::MAX s is NaN, which is cast to 0 in Rust
 	 * and commonly to 1 << 63 in C on x86-64. */
 	if s != si { si as u64 } else { (si as u64).wrapping_add((e > 0.0) as u64) }
 }

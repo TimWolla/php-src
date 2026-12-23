@@ -48,17 +48,13 @@ fn randomizer_common_init(randomizer: &Randomizer, engine_object: ZObj) {
 }
 
 /* {{{ Random\Randomizer::__construct() */
-PHP_METHOD! {
+php_method! {
 	fn zim_Random_Randomizer___construct(this: Randomizer, args: Args) -> () {
-		let mut param_engine = None;
-
-		PARSE_ARGS!(args, 0, 1, {
-			Z_PARAM_OPTIONAL();
-			Z_PARAM_OBJECT_OF_CLASS_OR_NULL(&mut param_engine, EngineClass());
-		})?;
+		let mut args = args.parse(0..=1)?;
+		let param_engine: Option<EngineObject> = args.optional(None)?;
 
 		let engine = match param_engine {
-			Some(param_engine) => param_engine.to_owned(),
+			Some(EngineObject(param_engine)) => param_engine.to_owned(),
 			/* Create default RNG instance */
 			None => ZObject::new(SecureClass())?,
 		};
@@ -73,7 +69,7 @@ PHP_METHOD! {
 /* }}} */
 
 /* {{{ Generate a float in [0, 1) */
-PHP_METHOD! {
+php_method! {
 	fn zim_Random_Randomizer_nextFloat(this: Randomizer, args: Args) -> f64 {
 		let engine = this.engine();
 
@@ -114,18 +110,12 @@ PHP_METHOD! {
  *
  * This method uses the γ-section algorithm by Frédéric Goualard.
  */
-PHP_METHOD! {
+php_method! {
 	fn zim_Random_Randomizer_getFloat(this: Randomizer, args: Args) -> f64 {
-		let mut min: f64 = 0.0;
-		let mut max: f64 = 0.0;
-		let mut bounds_type = ZEND_ENUM_Random_IntervalBoundary_ClosedOpen as core::ffi::c_int;
-
-		PARSE_ARGS!(args, 2, 3, {
-			Z_PARAM_DOUBLE(&mut min);
-			Z_PARAM_DOUBLE(&mut max);
-			Z_PARAM_OPTIONAL();
-			Z_PARAM_ENUM(&mut bounds_type, IntervalBoundary());
-		})?;
+		let mut args = args.parse(2..=3)?;
+		let min: f64 = args.required()?;
+		let max: f64 = args.required()?;
+		let bounds_type = args.optional(IntervalBoundary::ClosedOpen)?;
 
 		if !min.is_finite() {
 			return Err(argument_value_error(1, c"must be finite"));
@@ -135,29 +125,29 @@ PHP_METHOD! {
 			return Err(argument_value_error(2, c"must be finite"));
 		}
 
-		match bounds_type as zend_enum_Random_IntervalBoundary {
-			ZEND_ENUM_Random_IntervalBoundary_ClosedOpen => {
+		match bounds_type {
+			IntervalBoundary::ClosedOpen => {
 				if max <= min {
 					return Err(argument_value_error(2, c"must be greater than argument #1 ($min)"));
 				}
 
 				Ok(gammasection::closed_open(this.engine(), min, max))
 			}
-			ZEND_ENUM_Random_IntervalBoundary_ClosedClosed => {
+			IntervalBoundary::ClosedClosed => {
 				if max < min {
 					return Err(argument_value_error(2, c"must be greater than or equal to argument #1 ($min)"));
 				}
 
 				Ok(gammasection::closed_closed(this.engine(), min, max))
 			}
-			ZEND_ENUM_Random_IntervalBoundary_OpenClosed => {
+			IntervalBoundary::OpenClosed => {
 				if max <= min {
 					return Err(argument_value_error(2, c"must be greater than argument #1 ($min)"));
 				}
 
 				Ok(gammasection::open_closed(this.engine(), min, max))
 			}
-			ZEND_ENUM_Random_IntervalBoundary_OpenOpen => {
+			IntervalBoundary::OpenOpen => {
 				if max <= min {
 					return Err(argument_value_error(2, c"must be greater than argument #1 ($min)"));
 				}
@@ -170,14 +160,13 @@ PHP_METHOD! {
 
 				Ok(result)
 			}
-			_ => unreachable!(),
 		}
 	}
 }
 /* }}} */
 
 /* {{{ Generate positive random number */
-PHP_METHOD! {
+php_method! {
 	fn zim_Random_Randomizer_nextInt(this: Randomizer, args: Args) -> zend_long {
 		let engine = this.engine();
 
@@ -194,17 +183,13 @@ PHP_METHOD! {
 /* }}} */
 
 /* {{{ Generate random number in range */
-PHP_METHOD! {
+php_method! {
 	fn zim_Random_Randomizer_getInt(this: Randomizer, args: Args) -> zend_long {
 		let engine = this.engine();
 
-		let mut min: zend_long = 0;
-		let mut max: zend_long = 0;
-
-		PARSE_ARGS!(args, 2, 2, {
-			Z_PARAM_LONG(&mut min);
-			Z_PARAM_LONG(&mut max);
-		})?;
+		let mut args = args.parse(2..=2)?;
+		let min: zend_long = args.required()?;
+		let max: zend_long = args.required()?;
 
 		if max < min {
 			return Err(argument_value_error(2, c"must be greater than or equal to argument #1 ($min)"));
@@ -219,15 +204,12 @@ PHP_METHOD! {
 /* }}} */
 
 /* {{{ Generate random bytes string in ordered length */
-PHP_METHOD! {
+php_method! {
 	fn zim_Random_Randomizer_getBytes(this: Randomizer, args: Args) -> ZString {
 		let engine = this.engine();
 
-		let mut user_length: zend_long = 0;
-
-		PARSE_ARGS!(args, 1, 1, {
-			Z_PARAM_LONG(&mut user_length);
-		})?;
+		let mut args = args.parse(1..=1)?;
+		let user_length: zend_long = args.required()?;
 
 		if user_length < 1 {
 			return Err(argument_value_error(1, c"must be greater than 0"));
@@ -278,13 +260,10 @@ PHP_METHOD! {
 /* }}} */
 
 /* {{{ Shuffling array */
-PHP_METHOD! {
+php_method! {
 	fn zim_Random_Randomizer_shuffleArray(this: Randomizer, args: Args) -> ZArray {
-		let mut array = ZArr::default();
-
-		PARSE_ARGS!(args, 1, 1, {
-			Z_PARAM_ARRAY(&mut array);
-		})?;
+		let mut args = args.parse(1..=1)?;
+		let array: ZArr = args.required()?;
 
 		let mut retval = array.dup();
 		this.engine().shuffle_array(&mut retval)?;
@@ -295,13 +274,10 @@ PHP_METHOD! {
 /* }}} */
 
 /* {{{ Shuffling binary */
-PHP_METHOD! {
+php_method! {
 	fn zim_Random_Randomizer_shuffleBytes(this: Randomizer, args: Args) -> ZString {
-		let mut bytes = ZStr::default();
-
-		PARSE_ARGS!(args, 1, 1, {
-			Z_PARAM_STR(&mut bytes);
-		})?;
+		let mut args = args.parse(1..=1)?;
+		let bytes: ZStr = args.required()?;
 
 		if bytes.as_bytes().len() < 2 {
 			return Ok(bytes.to_owned());
@@ -316,15 +292,11 @@ PHP_METHOD! {
 /* }}} */
 
 /* {{{ Pick keys */
-PHP_METHOD! {
+php_method! {
 	fn zim_Random_Randomizer_pickArrayKeys(this: Randomizer, args: Args) -> ZVal {
-		let mut input = ZArr::default();
-		let mut num_req: zend_long = 0;
-
-		PARSE_ARGS!(args, 2, 2, {
-			Z_PARAM_ARRAY(&mut input);
-			Z_PARAM_LONG(&mut num_req);
-		})?;
+		let mut args = args.parse(2..=2)?;
+		let input: ZArr = args.required()?;
+		let num_req: zend_long = args.required()?;
 
 		let mut retval = this.engine().pick_array_keys(input, num_req)?;
 
@@ -341,17 +313,13 @@ PHP_METHOD! {
 /* }}} */
 
 /* {{{ Get Random Bytes for String */
-PHP_METHOD! {
+php_method! {
 	fn zim_Random_Randomizer_getBytesFromString(this: Randomizer, args: Args) -> ZString {
 		let engine = this.engine();
 
-		let mut user_length: zend_long = 0;
-		let mut source = ZStr::default();
-
-		PARSE_ARGS!(args, 2, 2, {
-			Z_PARAM_STR(&mut source);
-			Z_PARAM_LONG(&mut user_length);
-		})?;
+		let mut args = args.parse(2..=2)?;
+		let source: ZStr = args.required()?;
+		let user_length: zend_long = args.required()?;
 
 		let source = source.as_bytes();
 
@@ -420,7 +388,7 @@ PHP_METHOD! {
 /* }}} */
 
 /* {{{ Random\Randomizer::__serialize() */
-PHP_METHOD! {
+php_method! {
 	fn zim_Random_Randomizer___serialize(this: Randomizer, args: Args) -> ZArray {
 		args.none()?;
 
@@ -433,13 +401,10 @@ PHP_METHOD! {
 /* }}} */
 
 /* {{{ Random\Randomizer::__unserialize() */
-PHP_METHOD! {
+php_method! {
 	fn zim_Random_Randomizer___unserialize(this: Randomizer, args: Args) -> () {
-		let mut d = ZArr::default();
-
-		PARSE_ARGS!(args, 1, 1, {
-			Z_PARAM_ARRAY(&mut d);
-		})?;
+		let mut args = args.parse(1..=1)?;
+		let d: ZArr = args.required()?;
 
 		let invalid_data = || throw_exception(ClassEntry::Exception(), c"Invalid serialization data for Random\\Randomizer object", 0);
 

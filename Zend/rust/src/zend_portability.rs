@@ -10,20 +10,9 @@
    +----------------------------------------------------------------------+
 */
 
-/// Checked in debug builds only. Unlike in C the condition is *not* turned into an
-/// optimizer hint in release builds, but it is always type checked.
+/// ZEND_CONTAINER_OF(): Obtain a pointer to the struct a member is embedded in.
 #[macro_export]
-macro_rules! ZEND_ASSERT {
-	($cond:expr) => {
-		if cfg!(zend_debug) {
-			assert!($cond);
-		}
-	};
-}
-
-/// Obtain a pointer to the struct a member is embedded in.
-#[macro_export]
-macro_rules! ZEND_CONTAINER_OF {
+macro_rules! container_of {
 	($ptr:expr, $type:ty, $member:ident) => {
 		($ptr)
 			.byte_sub(::core::mem::offset_of!($type, $member))

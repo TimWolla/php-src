@@ -108,14 +108,10 @@ fn advance(state: &mut PcgOneseq128XslRr64, mut advance: u64) {
 /* }}} */
 
 /* {{{ Random\Engine\PcgOneseq128XslRr64::__construct */
-PHP_METHOD! {
+php_method! {
 	fn zim_Random_Engine_PcgOneseq128XslRr64___construct(this: EngineThis<PcgOneseq128XslRr64>, args: Args) -> () {
-		let mut seed = None;
-
-		PARSE_ARGS!(args, 0, 1, {
-			Z_PARAM_OPTIONAL();
-			Z_PARAM_STR_OR_LONG_OR_NULL(&mut seed);
-		})?;
+		let mut args = args.parse(0..=1)?;
+		let seed: Option<StrOrLong> = args.optional(None)?;
 
 		let state = this.state();
 
@@ -152,13 +148,10 @@ PHP_METHOD! {
 /* }}} */
 
 /* {{{ Random\Engine\PcgOneseq128XslRr64::jump() */
-PHP_METHOD! {
+php_method! {
 	fn zim_Random_Engine_PcgOneseq128XslRr64_jump(this: EngineThis<PcgOneseq128XslRr64>, args: Args) -> () {
-		let mut advance: zend_long = 0;
-
-		PARSE_ARGS!(args, 1, 1, {
-			Z_PARAM_LONG(&mut advance);
-		})?;
+		let mut args = args.parse(1..=1)?;
+		let advance: zend_long = args.required()?;
 
 		if advance < 0 {
 			return Err(argument_value_error(1, c"must be greater than or equal to 0"));

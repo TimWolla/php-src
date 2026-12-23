@@ -107,7 +107,7 @@ pub fn bytes_ex(bytes: &mut [MaybeUninit<u8>]) -> Result<(), CsprngError> {
 				/* This can happen if PHP was compiled against a newer kernel where getrandom()
 				 * is available, but then runs on an older kernel without getrandom(). If this
 				 * happens we simply fall back to reading from /dev/urandom. */
-				ZEND_ASSERT!(read_bytes == 0);
+				debug_assert!(read_bytes == 0);
 				break;
 			} else if errno() == EINTR as c_int || errno() == EAGAIN as c_int {
 				/* Try again */
@@ -183,7 +183,7 @@ pub fn int(min: zend_long, max: zend_long) -> Result<zend_long, CsprngError> {
 	trial = value()?;
 
 	/* Special case where no modulus is required */
-	if umax == ZEND_ULONG_MAX {
+	if umax == zend_ulong::MAX {
 		return Ok(trial as zend_long);
 	}
 
@@ -193,7 +193,7 @@ pub fn int(min: zend_long, max: zend_long) -> Result<zend_long, CsprngError> {
 	/* Powers of two are not biased */
 	if (umax & (umax - 1)) != 0 {
 		/* Ceiling under which ZEND_LONG_MAX % max == 0 */
-		let limit = ZEND_ULONG_MAX - (ZEND_ULONG_MAX % umax) - 1;
+		let limit = zend_ulong::MAX - (zend_ulong::MAX % umax) - 1;
 
 		/* Discard numbers over the limit to avoid modulo bias */
 		while trial > limit {
