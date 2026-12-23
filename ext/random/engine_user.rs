@@ -20,34 +20,23 @@ use zend::*;
 /// # Safety
 /// `object` must be an instance of the class that `method` belongs to.
 unsafe fn generate_user(object: ZObj, method: ZMethod) -> ZResult<php_random_result> {
-	let mut result: u64 = 0;
-	let mut size: usize;
-
 	let retval = unsafe { method.call(object) }?;
 
-	let Some(zstr) = retval.deref_str() else {
-		unreachable!("The return type of Random\\Engine::generate() is enforced");
-	};
-	let bytes = zstr.as_bytes();
+	let bytes = retval
+		.deref_str()
+		.expect("The return type of Random\\Engine::generate() is enforced")
+		.as_bytes();
 
-	/* Store generated size in a state */
-	size = bytes.len();
-
-	/* Guard for over 64-bit results */
-	if size > size_of::<u64>() {
-		size = size_of::<u64>();
-	}
-
-	if size > 0 {
-		/* Endianness safe copy */
-		for i in 0..size {
-			result += (bytes[i] as u64) << (8 * i);
-		}
-	} else {
+	if bytes.is_empty() {
 		return Err(throw_error(BrokenRandomEngineError(), c"A random engine must return a non-empty string"));
 	}
 
-	Ok(php_random_result { size, result })
+	/* Guard for over 64-bit results */
+	let size = bytes.len().min(size_of::<u64>());
+	let mut result = [0; size_of::<u64>()];
+	result[..size].copy_from_slice(&bytes[..size]);
+
+	Ok(php_random_result { size, result: u64::from_le_bytes(result) })
 }
 
 /* This does not make use of the Algo trait: The method is able to call back into the engine

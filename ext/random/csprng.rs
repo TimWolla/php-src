@@ -89,8 +89,8 @@ impl CsprngError {
 	}
 }
 
-/// All of `bytes` is initialized on success.
-pub fn bytes_ex(bytes: &mut [MaybeUninit<u8>]) -> Result<(), CsprngError> {
+/// php_random_bytes(), all of `bytes` is initialized on success.
+pub fn fill(bytes: &mut [MaybeUninit<u8>]) -> Result<(), CsprngError> {
 	let size = bytes.len();
 	let mut read_bytes: usize = 0;
 
@@ -164,23 +164,26 @@ pub fn value<T: Pod>() -> Result<T, CsprngError> {
 	let mut value = MaybeUninit::<T>::uninit();
 	/* SAFETY: The bytes are initialized on success and every bit pattern is valid. */
 	unsafe {
-		bytes_ex(bytes_from_raw_mut(value.as_mut_ptr().cast(), size_of::<T>()))?;
+		fill(bytes_from_raw_mut(value.as_mut_ptr().cast(), size_of::<T>()))?;
 		Ok(value.assume_init())
 	}
 }
 
+/// A random seed for an engine.
+pub fn seed<T: Pod>() -> ZResult<T> {
+	value()
+		.map_err(CsprngError::throw)
+		.map_err(|_| throw_exception(RandomException(), c"Failed to generate a random seed", 0))
+}
+
 /// php_random_int()
 pub fn int(min: zend_long, max: zend_long) -> Result<zend_long, CsprngError> {
-	let mut umax: zend_ulong;
-	let mut trial: zend_ulong;
-
 	if min == max {
 		return Ok(min);
 	}
 
-	umax = (max as zend_ulong).wrapping_sub(min as zend_ulong);
-
-	trial = value()?;
+	let umax = (max as zend_ulong).wrapping_sub(min as zend_ulong);
+	let mut trial: zend_ulong = value()?;
 
 	/* Special case where no modulus is required */
 	if umax == zend_ulong::MAX {
@@ -188,11 +191,11 @@ pub fn int(min: zend_long, max: zend_long) -> Result<zend_long, CsprngError> {
 	}
 
 	/* Increment the max so the range is inclusive of max */
-	umax += 1;
+	let umax = umax + 1;
 
 	/* Powers of two are not biased */
-	if (umax & (umax - 1)) != 0 {
-		/* Ceiling under which ZEND_LONG_MAX % max == 0 */
+	if !umax.is_power_of_two() {
+		/* Ceiling under which ZEND_ULONG_MAX % max == 0 */
 		let limit = zend_ulong::MAX - (zend_ulong::MAX % umax) - 1;
 
 		/* Discard numbers over the limit to avoid modulo bias */
@@ -227,7 +230,7 @@ pub unsafe extern "C" fn php_random_bytes_ex(
 	errstr: *mut c_char,
 	errstr_size: usize,
 ) -> zend_result {
-	match bytes_ex(unsafe { bytes_from_raw_mut(bytes, size) }) {
+	match fill(unsafe { bytes_from_raw_mut(bytes, size) }) {
 		Ok(()) => SUCCESS,
 		Err(error) => {
 			error.write_to(unsafe { bytes_from_raw_mut(errstr.cast(), errstr_size) });
@@ -251,7 +254,7 @@ fn into_zend_result(result: Result<(), CsprngError>, should_throw: bool) -> zend
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn php_random_bytes(bytes: *mut c_void, size: usize, should_throw: bool) -> zend_result {
-	into_zend_result(bytes_ex(unsafe { bytes_from_raw_mut(bytes, size) }), should_throw)
+	into_zend_result(fill(unsafe { bytes_from_raw_mut(bytes, size) }), should_throw)
 }
 
 #[unsafe(no_mangle)]

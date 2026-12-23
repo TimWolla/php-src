@@ -48,14 +48,12 @@ pub unsafe fn php_random_randomizer_from_obj(
 
 /// RANDOM_G(): `(*globals()).mt19937`
 #[cfg(not(zts))]
-#[inline(always)]
 pub fn globals() -> *mut zend_random_globals {
 	&raw mut random_globals
 }
 
 /// RANDOM_G(): `(*globals()).mt19937`
 #[cfg(zts)]
-#[inline(always)]
 pub fn globals() -> *mut zend_random_globals {
 	unsafe { tsrmg_bulk(random_globals_id).cast() }
 }
@@ -71,53 +69,80 @@ pub struct Engine<'a>(php_random_algo_with_state, PhantomData<&'a c_void>);
 impl Engine<'_> {
 	/// # Safety
 	/// `engine.state` must be a valid state for `engine.algo` during '_.
-	#[inline(always)]
 	pub unsafe fn from_raw(engine: php_random_algo_with_state) -> Self {
 		Self(engine, PhantomData)
 	}
 
 	/// `engine.algo->generate(engine.state)`, including the check for EG(exception).
-	#[inline(always)]
 	pub fn generate(self) -> ZResult<php_random_result> {
 		let result = unsafe { ((*self.0.algo).generate.unwrap_unchecked())(self.0.state) };
 		check_exception()?;
 		Ok(result)
 	}
 
+	/// Combines the results of as many calls as necessary.
+	pub fn generate_u32(self) -> ZResult<u32> {
+		let mut result = 0;
+		let mut total_size = 0;
+		while total_size < size_of::<u32>() {
+			let r = self.generate()?;
+			result |= (r.result as u32) << (total_size * 8);
+			total_size += r.size;
+		}
+		Ok(result)
+	}
+
+	/// Combines the results of as many calls as necessary.
+	pub fn generate_u64(self) -> ZResult<u64> {
+		let mut result = 0;
+		let mut total_size = 0;
+		while total_size < size_of::<u64>() {
+			let r = self.generate()?;
+			result |= r.result << (total_size * 8);
+			total_size += r.size;
+		}
+		Ok(result)
+	}
+
 	/// `engine.algo->range(engine.state, min, max)`, including the check for EG(exception).
-	#[inline(always)]
 	pub fn range(self, min: zend_long, max: zend_long) -> ZResult<zend_long> {
 		let result = unsafe { ((*self.0.algo).range.unwrap_unchecked())(self.0.state, min, max) };
 		check_exception()?;
 		Ok(result)
 	}
 
-	/// None if the engine is not able to be serialized. Otherwise returns whether
-	/// `engine.algo->serialize(engine.state, data)` was successful.
-	#[inline(always)]
-	pub fn serialize(self, data: &mut ZArray) -> Option<bool> {
-		unsafe { Some(((*self.0.algo).serialize?)(self.0.state, data.as_ptr())) }
+	pub fn is_serializable(self) -> bool {
+		unsafe { (*self.0.algo).serialize.is_some() }
 	}
 
-	/// `engine.algo->unserialize(engine.state, data)`
-	#[inline(always)]
-	pub fn unserialize(self, data: ZArr) -> bool {
-		unsafe {
-			match (*self.0.algo).unserialize {
-				Some(unserialize) => unserialize(self.0.state, data.as_ptr()),
-				None => false,
-			}
+	/// `engine.algo->serialize(engine.state, data)`
+	pub fn serialize(self) -> ZResult<ZArray> {
+		let data = ZArray::new();
+		let success = unsafe { (*self.0.algo).serialize.is_some_and(|serialize| serialize(self.0.state, data.as_ptr())) };
+		if !success {
+			return Err(throw_exception(ClassEntry::Exception(), c"Engine serialize failed", 0));
 		}
+		Ok(data)
 	}
 
-	/// The mode if this is a Mt19937 engine.
-	#[inline(always)]
-	pub fn mt19937_mode(self) -> Option<php_random_mt19937_mode> {
-		if core::ptr::eq(self.0.algo, <php_random_status_state_mt19937 as Algo>::ALGO) {
-			Some(unsafe { (*self.0.state.cast::<php_random_status_state_mt19937>()).mode })
-		} else {
-			None
+	/// `engine.algo->unserialize(engine.state, data)`, None if the data is invalid.
+	pub fn unserialize(self, data: ZArr) -> Option<()> {
+		unsafe { (*self.0.algo).unserialize?(self.0.state, data.as_ptr()) }.then_some(())
+	}
+
+	/// The Mt19937 engine to use with range_badscaling() if this is one that is not in the
+	/// MT_RAND_MT19937 mode. Just like in C it is identified by its range function.
+	pub fn legacy_mt19937(self) -> Option<Self> {
+		type Mt19937 = php_random_status_state_mt19937;
+
+		let range = unsafe { (*self.0.algo).range }?;
+		if !core::ptr::fn_addr_eq(range, Mt19937::ALGO.range?) {
+			return None;
 		}
+
+		let state = self.0.state;
+		let mode = unsafe { (*state.cast::<Mt19937>()).mode };
+		(mode != MT_RAND_MT19937).then_some(Self(php_random_algo_with_state { algo: Mt19937::ALGO, state }, PhantomData))
 	}
 
 	/// php_array_data_shuffle()
@@ -155,22 +180,21 @@ pub unsafe trait Algo: Sized + 'static {
 	const ALGO: &'static php_random_algo;
 
 	fn generate(&mut self) -> php_random_result;
-
-	#[inline(always)]
 	fn range(engine: Engine, min: zend_long, max: zend_long) -> zend_long {
 		range(engine, min, max)
 	}
 }
 
 pub trait SerializableAlgo: Algo {
-	fn serialize(&self, data: &mut ZArrMut) -> bool;
-	fn unserialize(&mut self, data: ZArr) -> bool;
+	fn serialize(&self, data: &mut ZArrMut);
+
+	/// None if the data is invalid. Just like in C the state might be modified nevertheless.
+	fn unserialize(&mut self, data: ZArr) -> Option<()>;
 }
 
 /// # Safety
 /// `state` must be a valid `T` that is not used otherwise during 'a. It might be null if
 /// T is zero-sized.
-#[inline(always)]
 unsafe fn state_mut<'a, T: Algo>(state: *mut c_void) -> &'a mut T {
 	unsafe { if size_of::<T>() == 0 { NonNull::dangling().as_mut() } else { &mut *state.cast() } }
 }
@@ -196,11 +220,12 @@ pub const fn php_random_algo_for<T: Algo>() -> php_random_algo {
 
 pub const fn php_random_algo_serializable_for<T: SerializableAlgo>() -> php_random_algo {
 	unsafe extern "C" fn serialize<T: SerializableAlgo>(state: *mut c_void, data: *mut HashTable) -> bool {
-		unsafe { state_mut::<T>(state).serialize(&mut ZArrMut::from_ptr(data)) }
+		unsafe { state_mut::<T>(state).serialize(&mut ZArrMut::from_ptr(data)) };
+		true
 	}
 
 	unsafe extern "C" fn unserialize<T: SerializableAlgo>(state: *mut c_void, data: *mut HashTable) -> bool {
-		unsafe { state_mut::<T>(state).unserialize(ZArr::from_ptr(data)) }
+		unsafe { state_mut::<T>(state).unserialize(ZArr::from_ptr(data)) }.is_some()
 	}
 
 	php_random_algo {
@@ -214,7 +239,6 @@ pub const fn php_random_algo_serializable_for<T: SerializableAlgo>() -> php_rand
 pub struct EngineThis<'a, T>(*mut php_random_engine, PhantomData<&'a mut T>);
 
 impl<T: Algo> FromThis for EngineThis<'_, T> {
-	#[inline(always)]
 	unsafe fn from_this(object: *mut zend_object) -> Self {
 		Self(unsafe { php_random_engine_from_obj(object) }, PhantomData)
 	}
@@ -223,7 +247,6 @@ impl<T: Algo> FromThis for EngineThis<'_, T> {
 impl<'a, T: Algo> EngineThis<'a, T> {
 	/// Consumes self, because there must not be more than one mutable reference. For the
 	/// same reason the result must not be held while userland code runs.
-	#[inline(always)]
 	pub fn state(self) -> &'a mut T {
 		unsafe {
 			let engine = (*self.0).engine;
@@ -237,19 +260,16 @@ impl<'a, T: Algo> EngineThis<'a, T> {
 pub struct AnyEngineThis(*mut php_random_engine);
 
 impl FromThis for AnyEngineThis {
-	#[inline(always)]
 	unsafe fn from_this(object: *mut zend_object) -> Self {
 		Self(unsafe { php_random_engine_from_obj(object) })
 	}
 }
 
 impl AnyEngineThis {
-	#[inline(always)]
 	pub fn engine(&self) -> Engine<'_> {
 		unsafe { Engine::from_raw((*self.0).engine) }
 	}
 
-	#[inline(always)]
 	pub fn std(&self) -> ZObj<'_> {
 		unsafe { ZObj::from_ptr(&raw mut (*self.0).std) }
 	}
@@ -265,30 +285,44 @@ impl AnyEngineThis {
 pub struct Randomizer(*mut php_random_randomizer);
 
 impl FromThis for Randomizer {
-	#[inline(always)]
 	unsafe fn from_this(object: *mut zend_object) -> Self {
 		Self(unsafe { php_random_randomizer_from_obj(object) })
 	}
 }
 
 impl Randomizer {
-	/// C would crash if there is no engine. This is possible if a method is called while
-	/// the object is still being unserialized.
-	#[inline(always)]
+	/// There is no engine if a method is called while the object is still being unserialized. C
+	/// crashes once the engine is used. Panic at exactly that point.
 	pub fn engine(&self) -> Engine<'_> {
+		unsafe extern "C" fn generate(_state: *mut c_void) -> php_random_result {
+			panic!("Random\\Randomizer is not initialized")
+		}
+
+		unsafe extern "C" fn range(_state: *mut c_void, _min: zend_long, _max: zend_long) -> zend_long {
+			panic!("Random\\Randomizer is not initialized")
+		}
+
+		static uninitialized: php_random_algo = php_random_algo {
+			state_size: 0,
+			generate: Some(generate),
+			range: Some(range),
+			serialize: None,
+			unserialize: None,
+		};
+
 		unsafe {
-			let engine = (*self.0).engine;
-			assert!(!engine.algo.is_null(), "Random\\Randomizer is not initialized");
+			let mut engine = (*self.0).engine;
+			if engine.algo.is_null() {
+				engine.algo = &raw const uninitialized;
+			}
 			Engine::from_raw(engine)
 		}
 	}
 
-	#[inline(always)]
 	pub fn std(&self) -> ZObj<'_> {
 		unsafe { ZObj::from_ptr(&raw mut (*self.0).std) }
 	}
 
-	#[inline(always)]
 	pub fn as_ptr(&self) -> *mut php_random_randomizer {
 		self.0
 	}
@@ -296,7 +330,6 @@ impl Randomizer {
 
 macro_rules! class_entries {
 	($($name:ident => $variable:ident),* $(,)?) => { $(
-		#[inline(always)]
 		pub fn $name() -> ClassEntry {
 			/* SAFETY: Assigned during MINIT, i.e. before any code of this extension runs. */
 			unsafe { ClassEntry::from_ptr($variable) }
@@ -317,12 +350,10 @@ class_entries! {
 pub struct EngineObject<'a>(pub ZObj<'a>);
 
 impl<'a> FromArg<'a> for EngineObject<'a> {
-	#[inline(always)]
 	fn expected() -> Expected {
 		Expected::ObjectOf(EngineClass())
 	}
 
-	#[inline(always)]
 	fn from_arg(arg: Arg<'a>) -> Option<Self> {
 		arg.object_of(EngineClass()).map(Self)
 	}
@@ -338,12 +369,10 @@ pub enum IntervalBoundary {
 }
 
 impl FromArg<'_> for IntervalBoundary {
-	#[inline(always)]
 	fn expected() -> Expected {
 		Expected::ObjectOf(IntervalBoundaryClass())
 	}
 
-	#[inline(always)]
 	fn from_arg(arg: Arg) -> Option<Self> {
 		Some(match arg.enum_case_id(IntervalBoundaryClass())? as zend_enum_Random_IntervalBoundary {
 			ZEND_ENUM_Random_IntervalBoundary_ClosedOpen => Self::ClosedOpen,
@@ -360,7 +389,26 @@ pub fn bin2hex_le<T: Pod>(value: &T) -> ZString {
 	bin2hex(value.as_bytes())
 }
 
-/// php_random_hex2bin_le(), including the check of the length.
-pub fn hex2bin_le<T: Pod>(hexstr: ZStr, dest: &mut T) -> bool {
-	hexstr.as_bytes().len() == 2 * size_of::<T>() && hex2bin(hexstr.as_bytes(), dest.as_bytes_mut())
+/// php_random_hex2bin_le(), None if the length or any of the digits is invalid. `value` might be
+/// modified partially in the latter case.
+pub fn hex2bin_le<T: Pod>(hexstr: ZStr, value: &mut T) -> Option<()> {
+	let hexstr = hexstr.as_bytes();
+	if hexstr.len() != 2 * size_of::<T>() {
+		return None;
+	}
+
+	hex2bin(hexstr, value.as_bytes_mut())
+}
+
+/// Converts a binary seed to integers in an endianness safe way. None if the length does not match.
+pub fn seed_from_le_bytes<const N: usize>(bytes: &[u8]) -> Option<[u64; N]> {
+	if bytes.len() != N * size_of::<u64>() {
+		return None;
+	}
+
+	let mut seed = [0; N];
+	for (dest, chunk) in seed.iter_mut().zip(bytes.chunks_exact(size_of::<u64>())) {
+		*dest = u64::from_le_bytes(chunk.try_into().ok()?);
+	}
+	Some(seed)
 }

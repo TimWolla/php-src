@@ -73,35 +73,22 @@ php_method! {
 	fn zim_Random_Randomizer_nextFloat(this: Randomizer, args: Args) -> f64 {
 		let engine = this.engine();
 
-		let mut result: u64;
-		let mut total_size: usize;
-
 		args.none()?;
 
-		result = 0;
-		total_size = 0;
-		loop {
-			let r = engine.generate()?;
-			result |= r.result << (total_size * 8);
-			total_size += r.size;
-			if total_size >= size_of::<u64>() {
-				break;
-			}
-		}
+		let result = engine.generate_u64()?;
 
 		/* A double has 53 bits of precision, thus we must not
 		 * use the full 64 bits of the uint64_t, because we would
 		 * introduce a bias / rounding error.
 		 */
-		const _: () = assert!(f64::MANTISSA_DIGITS == 53);
-		const step_size: f64 = 1.0 / (1u64 << 53) as f64;
+		const MANTISSA_DIGITS: u32 = 53;
+		const _: () = assert!(f64::MANTISSA_DIGITS == MANTISSA_DIGITS);
+		const step_size: f64 = 1.0 / (1u64 << MANTISSA_DIGITS) as f64;
 
 		/* Use the upper 53 bits, because some engine's lower bits
 		 * are of lower quality.
 		 */
-		result >>= 11;
-
-		Ok(step_size * result as f64)
+		Ok(step_size * (result >> 11) as f64)
 	}
 }
 /* }}} */
@@ -195,9 +182,9 @@ php_method! {
 			return Err(argument_value_error(2, c"must be greater than or equal to argument #1 ($min)"));
 		}
 
-		match engine.mt19937_mode() {
-			Some(mode) if mode != MT_RAND_MT19937 => Ok(range_badscaling(engine.generate()?.result >> 1, min, max)),
-			_ => engine.range(min, max),
+		match engine.legacy_mt19937() {
+			Some(mt19937) => Ok(range_badscaling(mt19937.generate()?.result >> 1, min, max)),
+			None => engine.range(min, max),
 		}
 	}
 }
@@ -246,7 +233,7 @@ php_method! {
 			};
 
 			for _ in 0..result.size {
-				retval.push([(result.result & 0xff) as u8]);
+				retval.push([result.result as u8]);
 				result.result >>= 8;
 				if retval.remaining() == 0 {
 					break;
@@ -323,7 +310,7 @@ php_method! {
 
 		let source = source.as_bytes();
 
-		if source.len() < 1 {
+		if source.is_empty() {
 			return Err(argument_must_not_be_empty_error(1));
 		}
 
@@ -406,24 +393,21 @@ php_method! {
 		let mut args = args.parse(1..=1)?;
 		let d: ZArr = args.required()?;
 
-		let invalid_data = || throw_exception(ClassEntry::Exception(), c"Invalid serialization data for Random\\Randomizer object", 0);
+		let load = || {
+			/* Verify the expected number of elements, this implicitly ensures that no additional elements are present. */
+			if d.len() != 1 {
+				return None;
+			}
 
-		/* Verify the expected number of elements, this implicitly ensures that no additional elements are present. */
-		if d.len() != 1 {
-			return Err(invalid_data());
-		}
+			this.std().load_properties(d.get_array(0)?).ok()?;
 
-		let Some(members) = d.get_array(0) else {
-			return Err(invalid_data());
+			/* C does not perform this check and crashes if the engine is missing. */
+			this.std().read_property_object(RandomizerClass(), c"engine")
 		};
-		if this.std().load_properties(members).is_err() {
-			return Err(invalid_data());
-		}
 
-		/* C does not perform this check and crashes if the engine is missing. */
-		let Some(engine) = this.std().read_property_object(RandomizerClass(), c"engine") else {
-			return Err(invalid_data());
-		};
+		let engine = load().ok_or_else(|| {
+			throw_exception(ClassEntry::Exception(), c"Invalid serialization data for Random\\Randomizer object", 0)
+		})?;
 		randomizer_common_init(&this, engine.as_ref());
 
 		Ok(())

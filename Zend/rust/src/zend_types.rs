@@ -18,14 +18,14 @@ use crate::*;
 
 impl zend_refcounted_h {
 	/// GC_ADDREF()
-	#[inline(always)]
+	#[inline]
 	pub fn add_ref(&mut self) -> u32 {
 		self.refcount += 1;
 		self.refcount
 	}
 
 	/// GC_DELREF()
-	#[inline(always)]
+	#[inline]
 	pub fn del_ref(&mut self) -> u32 {
 		debug_assert!(self.refcount > 0);
 		self.refcount -= 1;
@@ -33,19 +33,19 @@ impl zend_refcounted_h {
 	}
 
 	/// GC_TYPE_INFO()
-	#[inline(always)]
+	#[inline]
 	pub fn type_info(&self) -> u32 {
 		unsafe { self.u.type_info }
 	}
 
 	/// GC_FLAGS()
-	#[inline(always)]
+	#[inline]
 	pub fn flags(&self) -> u32 {
 		(self.type_info() & GC_FLAGS_MASK) >> GC_FLAGS_SHIFT
 	}
 
 	/// GC_MAY_LEAK()
-	#[inline(always)]
+	#[inline]
 	pub fn may_leak(&self) -> bool {
 		(self.type_info() & (GC_INFO_MASK | (GC_NOT_COLLECTABLE << GC_FLAGS_SHIFT))) == 0
 	}
@@ -54,7 +54,7 @@ impl zend_refcounted_h {
 /* Creating zvals. This does not touch the reference count of the value. */
 
 impl zval {
-	#[inline(always)]
+	#[inline]
 	const fn new(value: zend_value, type_info: u32) -> Self {
 		/* All-zero is IS_UNDEF. */
 		let mut zv: Self = unsafe { core::mem::zeroed() };
@@ -64,31 +64,31 @@ impl zval {
 	}
 
 	/// ZVAL_UNDEF()
-	#[inline(always)]
+	#[inline]
 	pub const fn undef() -> Self {
 		Self::new(zend_value { lval: 0 }, IS_UNDEF)
 	}
 
 	/// ZVAL_NULL()
-	#[inline(always)]
+	#[inline]
 	pub const fn null() -> Self {
 		Self::new(zend_value { lval: 0 }, IS_NULL)
 	}
 
 	/// ZVAL_LONG()
-	#[inline(always)]
+	#[inline]
 	pub const fn long(lval: zend_long) -> Self {
 		Self::new(zend_value { lval }, IS_LONG)
 	}
 
 	/// ZVAL_DOUBLE()
-	#[inline(always)]
+	#[inline]
 	pub const fn double(dval: f64) -> Self {
 		Self::new(zend_value { dval }, IS_DOUBLE)
 	}
 
 	/// ZVAL_STR()
-	#[inline(always)]
+	#[inline]
 	pub unsafe fn string(s: *mut zend_string) -> Self {
 		/* interned strings support */
 		let type_info = if (*s).is_interned() { IS_INTERNED_STRING_EX } else { IS_STRING_EX };
@@ -97,26 +97,26 @@ impl zval {
 	}
 
 	/// ZVAL_ARR()
-	#[inline(always)]
+	#[inline]
 	pub const fn array(arr: *mut zend_array) -> Self {
 		Self::new(zend_value { arr }, IS_ARRAY_EX)
 	}
 
 	/// ZVAL_EMPTY_ARRAY()
-	#[inline(always)]
+	#[inline]
 	pub const fn empty_array() -> Self {
 		Self::new(zend_value { arr: (&raw const zend_empty_array).cast_mut() }, IS_ARRAY)
 	}
 
 	/// ZVAL_OBJ()
-	#[inline(always)]
+	#[inline]
 	pub const fn object(obj: *mut zend_object) -> Self {
 		Self::new(zend_value { obj }, IS_OBJECT_EX)
 	}
 
 	/// ZVAL_COPY_VALUE(). The previous value is not released and u2 is not touched, thus this
 	/// is not the same as a plain assignment.
-	#[inline(always)]
+	#[inline]
 	pub fn set(&mut self, zv: Self) {
 		self.value = zv.value;
 		self.u1.type_info = unsafe { zv.u1.type_info };
@@ -128,53 +128,53 @@ impl zval {
 
 impl zval {
 	/// Z_TYPE()
-	#[inline(always)]
+	#[inline]
 	const fn type_tag(&self) -> u32 {
 		unsafe { self.u1.v.type_ as u32 }
 	}
 
-	#[inline(always)]
+	#[inline]
 	pub const fn is_null(&self) -> bool {
 		self.type_tag() == IS_NULL
 	}
 
-	#[inline(always)]
+	#[inline]
 	pub const fn is_array(&self) -> bool {
 		self.type_tag() == IS_ARRAY
 	}
 
 	/// Z_LVAL()
-	#[inline(always)]
+	#[inline]
 	pub const fn as_long(&self) -> Option<zend_long> {
 		if self.type_tag() == IS_LONG { Some(unsafe { self.value.lval }) } else { None }
 	}
 
 	/// Z_DVAL()
-	#[inline(always)]
+	#[inline]
 	pub const fn as_double(&self) -> Option<f64> {
 		if self.type_tag() == IS_DOUBLE { Some(unsafe { self.value.dval }) } else { None }
 	}
 
 	/// Z_STR()
-	#[inline(always)]
+	#[inline]
 	pub const fn as_string(&self) -> Option<*mut zend_string> {
 		if self.type_tag() == IS_STRING { Some(unsafe { self.value.str_ }) } else { None }
 	}
 
 	/// Z_ARRVAL()
-	#[inline(always)]
+	#[inline]
 	pub const fn as_array(&self) -> Option<*mut zend_array> {
 		if self.type_tag() == IS_ARRAY { Some(unsafe { self.value.arr }) } else { None }
 	}
 
 	/// Z_OBJ()
-	#[inline(always)]
+	#[inline]
 	pub const fn as_object(&self) -> Option<*mut zend_object> {
 		if self.type_tag() == IS_OBJECT { Some(unsafe { self.value.obj }) } else { None }
 	}
 
 	/// ZVAL_DEREF()
-	#[inline(always)]
+	#[inline]
 	pub unsafe fn deref(&self) -> &Self {
 		if self.type_tag() == IS_REFERENCE { &(*self.value.ref_).val } else { self }
 	}

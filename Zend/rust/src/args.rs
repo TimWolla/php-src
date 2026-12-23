@@ -34,19 +34,19 @@ pub struct Args<'a>(*mut zend_execute_data, PhantomData<&'a zend_execute_data>);
 impl<'a> Args<'a> {
 	/// # Safety
 	/// `execute_data` must be the frame of an internal function that is running during 'a.
-	#[inline(always)]
+	#[inline]
 	pub unsafe fn from_ptr(execute_data: *mut zend_execute_data) -> Self {
 		Self(execute_data, PhantomData)
 	}
 
 	/// ZEND_NUM_ARGS()
-	#[inline(always)]
+	#[inline]
 	pub fn len(&self) -> u32 {
 		unsafe { (*self.0).num_args() }
 	}
 
 	/// ZEND_PARSE_PARAMETERS_NONE()
-	#[inline(always)]
+	#[inline]
 	pub fn none(self) -> ZResult<()> {
 		if self.len() != 0 {
 			unsafe { zend_wrong_parameters_none_error() };
@@ -56,7 +56,7 @@ impl<'a> Args<'a> {
 	}
 
 	/// ZEND_PARSE_PARAMETERS_START(), the first `count.start()` arguments are required.
-	#[inline(always)]
+	#[inline]
 	pub fn parse(self, count: RangeInclusive<u32>) -> ZResult<ArgsParser<'a>> {
 		let (min, max, passed) = (*count.start(), *count.end(), self.len());
 		if passed < min || passed > max {
@@ -77,7 +77,7 @@ pub struct ArgsParser<'a> {
 }
 
 impl<'a> ArgsParser<'a> {
-	#[inline(always)]
+	#[inline]
 	pub fn required<T: FromArg<'a>>(&mut self) -> ZResult<T> {
 		self.i += 1;
 		assert!(self.i <= self.min, "This argument is not required");
@@ -86,14 +86,14 @@ impl<'a> ArgsParser<'a> {
 
 	/// The default is used if the argument was not passed. Everything after Z_PARAM_OPTIONAL
 	/// is optional.
-	#[inline(always)]
+	#[inline]
 	pub fn optional<T: FromArg<'a>>(&mut self, default: T) -> ZResult<T> {
 		self.i += 1;
 		assert!(self.i > self.min && self.i <= self.max, "This argument is not optional");
 		if self.i > self.passed { Ok(default) } else { self.current() }
 	}
 
-	#[inline(always)]
+	#[inline]
 	fn current<T: FromArg<'a>>(&self) -> ZResult<T> {
 		/* SAFETY: It was passed, see above. */
 		let zv = unsafe { zend_execute_data::arg(self.args.0, self.i) };
@@ -156,18 +156,18 @@ pub struct Arg<'a> {
 }
 
 impl<'a> Arg<'a> {
-	#[inline(always)]
+	#[inline]
 	fn zval(&self) -> &zval {
 		unsafe { &*self.zv }
 	}
 
-	#[inline(always)]
+	#[inline]
 	pub fn is_null(&self) -> bool {
 		self.zval().is_null()
 	}
 
 	/// Z_PARAM_LONG
-	#[inline(always)]
+	#[inline]
 	pub fn long(self) -> Option<zend_long> {
 		if let Some(long) = self.zval().as_long() {
 			return Some(long);
@@ -177,7 +177,7 @@ impl<'a> Arg<'a> {
 	}
 
 	/// Z_PARAM_DOUBLE
-	#[inline(always)]
+	#[inline]
 	pub fn double(self) -> Option<f64> {
 		if let Some(double) = self.zval().as_double() {
 			return Some(double);
@@ -187,7 +187,7 @@ impl<'a> Arg<'a> {
 	}
 
 	/// Z_PARAM_STR
-	#[inline(always)]
+	#[inline]
 	pub fn str(self) -> Option<ZStr<'a>> {
 		let str = match self.zval().as_string() {
 			Some(str) => str,
@@ -197,7 +197,7 @@ impl<'a> Arg<'a> {
 	}
 
 	/// Z_PARAM_STR_OR_LONG
-	#[inline(always)]
+	#[inline]
 	pub fn str_or_long(self) -> Option<StrOrLong<'a>> {
 		if let Some(str) = self.zval().as_string() {
 			return Some(StrOrLong::Str(unsafe { ZStr::from_ptr(str) }));
@@ -213,13 +213,13 @@ impl<'a> Arg<'a> {
 	}
 
 	/// Z_PARAM_ARRAY_HT
-	#[inline(always)]
+	#[inline]
 	pub fn array(self) -> Option<ZArr<'a>> {
 		self.zval().as_array().map(|ht| unsafe { ZArr::from_ptr(ht) })
 	}
 
 	/// Z_PARAM_OBJ_OF_CLASS
-	#[inline(always)]
+	#[inline]
 	pub fn object_of(self, class: ClassEntry) -> Option<ZObj<'a>> {
 		let object = self.zval().as_object()?;
 		unsafe {
@@ -228,7 +228,7 @@ impl<'a> Arg<'a> {
 	}
 
 	/// Z_PARAM_ENUM, returns one of the generated ZEND_ENUM_* constants.
-	#[inline(always)]
+	#[inline]
 	pub fn enum_case_id(self, class: ClassEntry) -> Option<c_int> {
 		debug_assert!(unsafe { (*class.as_ptr()).ce_flags } & ZEND_ACC_ENUM != 0);
 		let object = self.object_of(class)?.as_ptr();
@@ -240,12 +240,12 @@ impl<'a> Arg<'a> {
 impl<'a, T: FromArg<'a>> FromArg<'a> for Option<T> {
 	const NULLABLE: bool = true;
 
-	#[inline(always)]
+	#[inline]
 	fn expected() -> Expected {
 		T::expected()
 	}
 
-	#[inline(always)]
+	#[inline]
 	fn from_arg(arg: Arg<'a>) -> Option<Self> {
 		if arg.is_null() { Some(None) } else { T::from_arg(arg).map(Some) }
 	}
@@ -259,12 +259,12 @@ pub enum StrOrLong<'a> {
 macro_rules! from_arg {
 	($($type:ty => $expected:ident, $method:ident;)*) => { $(
 		impl<'a> FromArg<'a> for $type {
-			#[inline(always)]
+			#[inline]
 			fn expected() -> Expected {
 				Expected::$expected
 			}
 
-			#[inline(always)]
+			#[inline]
 			fn from_arg(arg: Arg<'a>) -> Option<Self> {
 				arg.$method()
 			}

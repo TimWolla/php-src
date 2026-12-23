@@ -12,7 +12,7 @@
 
 /// EG(): `(*executor_globals()).exception`
 #[cfg(not(zts))]
-#[inline(always)]
+#[inline]
 pub fn executor_globals() -> *mut crate::zend_executor_globals {
 	&raw mut crate::bindings::executor_globals
 }
@@ -22,14 +22,14 @@ pub fn executor_globals() -> *mut crate::zend_executor_globals {
 /// C reads the `_tsrm_ls_cache` thread-local directly, but `#[thread_local]` is not
 /// available in stable Rust. Do what TSRMG() does for shared extensions instead.
 #[cfg(zts)]
-#[inline(always)]
+#[inline]
 pub fn executor_globals() -> *mut crate::zend_executor_globals {
 	unsafe { tsrmg_bulk(crate::executor_globals_id).cast() }
 }
 
 /// TSRMG_BULK()
 #[cfg(zts)]
-#[inline(always)]
+#[inline]
 pub unsafe fn tsrmg_bulk(id: crate::ts_rsrc_id) -> *mut core::ffi::c_void {
 	let storage: *mut *mut *mut core::ffi::c_void = crate::tsrm_get_ls_cache().cast();
 	/* TSRM_UNSHUFFLE_RSRC_ID() */

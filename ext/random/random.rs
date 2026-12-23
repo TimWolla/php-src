@@ -14,11 +14,10 @@
    +----------------------------------------------------------------------+
 */
 
-use crate::csprng;
+use crate::csprng::{self, CsprngError};
 use crate::engine_mt19937::{seed_default, seed32};
 use crate::engine_secure::Secure;
 use crate::php_random::*;
-use crate::php_random_csprng::*;
 use core::ffi::{CStr, c_int, c_uchar, c_void};
 use core::mem::{MaybeUninit, offset_of, zeroed};
 use core::ptr::null_mut;
@@ -71,137 +70,87 @@ pub fn throw_range_attempts_exceeded() -> Thrown {
 	Thrown::new()
 }
 
-/// Returns 0 if an exception is thrown.
-pub fn range32(engine: Engine, mut umax: u32) -> u32 {
-	let mut result: u32;
-	let mut total_size: usize;
-
-	result = 0;
-	total_size = 0;
-	loop {
-		let Ok(r) = engine.generate() else {
-			return 0;
-		};
-		result |= (r.result as u32) << (total_size * 8);
-		total_size += r.size;
-		if total_size >= size_of::<u32>() {
-			break;
-		}
-	}
+/// Uniformly selects a value in [0, umax].
+pub fn range32(engine: Engine, umax: u32) -> ZResult<u32> {
+	let mut result = engine.generate_u32()?;
 
 	/* Special case where no modulus is required */
 	if umax == u32::MAX {
-		return result;
+		return Ok(result);
 	}
 
 	/* Increment the max so range is inclusive of max */
-	umax += 1;
+	let umax = umax + 1;
 
 	/* Powers of two are not biased */
-	if (umax & (umax - 1)) == 0 {
-		return result & (umax - 1);
+	if umax.is_power_of_two() {
+		return Ok(result & (umax - 1));
 	}
 
 	/* Ceiling under which UINT32_MAX % max == 0 */
 	let limit = u32::MAX - (u32::MAX % umax) - 1;
 
 	/* Discard numbers over the limit to avoid modulo bias */
-	let mut count: u32 = 0;
+	let mut count = 0;
 	while result > limit {
 		/* If the requirements cannot be met in a cycles, return fail */
 		count += 1;
 		if count > PHP_RANDOM_RANGE_ATTEMPTS {
-			let _ = throw_range_attempts_exceeded();
-			return 0;
+			return Err(throw_range_attempts_exceeded());
 		}
 
-		result = 0;
-		total_size = 0;
-		loop {
-			let Ok(r) = engine.generate() else {
-				return 0;
-			};
-			result |= (r.result as u32) << (total_size * 8);
-			total_size += r.size;
-			if total_size >= size_of::<u32>() {
-				break;
-			}
-		}
+		result = engine.generate_u32()?;
 	}
 
-	result % umax
+	Ok(result % umax)
 }
 
-/// Returns 0 if an exception is thrown.
-pub fn range64(engine: Engine, mut umax: u64) -> u64 {
-	let mut result: u64;
-	let mut total_size: usize;
-
-	result = 0;
-	total_size = 0;
-	loop {
-		let Ok(r) = engine.generate() else {
-			return 0;
-		};
-		result |= r.result << (total_size * 8);
-		total_size += r.size;
-		if total_size >= size_of::<u64>() {
-			break;
-		}
-	}
+/// Uniformly selects a value in [0, umax].
+pub fn range64(engine: Engine, umax: u64) -> ZResult<u64> {
+	let mut result = engine.generate_u64()?;
 
 	/* Special case where no modulus is required */
 	if umax == u64::MAX {
-		return result;
+		return Ok(result);
 	}
 
 	/* Increment the max so range is inclusive of max */
-	umax += 1;
+	let umax = umax + 1;
 
 	/* Powers of two are not biased */
-	if (umax & (umax - 1)) == 0 {
-		return result & (umax - 1);
+	if umax.is_power_of_two() {
+		return Ok(result & (umax - 1));
 	}
 
 	/* Ceiling under which UINT64_MAX % max == 0 */
 	let limit = u64::MAX - (u64::MAX % umax) - 1;
 
 	/* Discard numbers over the limit to avoid modulo bias */
-	let mut count: u32 = 0;
+	let mut count = 0;
 	while result > limit {
 		/* If the requirements cannot be met in a cycles, return fail */
 		count += 1;
 		if count > PHP_RANDOM_RANGE_ATTEMPTS {
-			let _ = throw_range_attempts_exceeded();
-			return 0;
+			return Err(throw_range_attempts_exceeded());
 		}
 
-		result = 0;
-		total_size = 0;
-		loop {
-			let Ok(r) = engine.generate() else {
-				return 0;
-			};
-			result |= r.result << (total_size * 8);
-			total_size += r.size;
-			if total_size >= size_of::<u64>() {
-				break;
-			}
-		}
+		result = engine.generate_u64()?;
 	}
 
-	result % umax
+	Ok(result % umax)
 }
 
 /* {{{ php_random_range */
+/// Returns `min` if an exception is thrown.
 pub fn range(engine: Engine, min: zend_long, max: zend_long) -> zend_long {
 	let umax = (max as zend_ulong).wrapping_sub(min as zend_ulong);
 
-	if umax as u64 > u32::MAX as u64 {
-		return range64(engine, umax as u64).wrapping_add(min as u64) as zend_long;
-	}
+	let offset = match u32::try_from(umax) {
+		Ok(umax) => range32(engine, umax).unwrap_or(0) as zend_ulong,
+		Err(_) => range64(engine, umax as u64).unwrap_or(0) as zend_ulong,
+	};
 
-	(range32(engine, umax as u32) as zend_long).wrapping_add(min)
+	offset.wrapping_add(min as zend_ulong) as zend_long
 }
 /* }}} */
 
@@ -311,7 +260,6 @@ fn default_status() -> *mut php_random_status_state_mt19937 {
 /* }}} */
 
 /// php_random_default_engine()
-#[inline(always)]
 fn default_engine() -> Engine<'static> {
 	unsafe {
 		Engine::from_raw(php_random_algo_with_state {
@@ -343,10 +291,9 @@ pub fn bin2hex(ptr: &[u8]) -> ZString {
 
 /* {{{ php_random_hex2bin_le */
 /* stolen from standard/string.c */
-/// `dest` must have half the length of `hexstr`.
-pub fn hex2bin(hexstr: &[u8], dest: &mut [u8]) -> bool {
+/// `dest` must have half the length of `hexstr`. None if any of the digits is invalid.
+pub fn hex2bin(hexstr: &[u8], dest: &mut [u8]) -> Option<()> {
 	/// Returns the value of a single hexadecimal digit without branching on the type of digit.
-	#[inline(always)]
 	const fn nibble(c: c_uchar) -> Option<c_uchar> {
 		let l = c & !0x20;
 		let is_letter = (((l as i32 - b'A' as i32) ^ (l as i32 - b'F' as i32 - 1)) as u32 >> (u32::BITS - 1)) as i32;
@@ -366,23 +313,17 @@ pub fn hex2bin(hexstr: &[u8], dest: &mut [u8]) -> bool {
 		/* force little endian */
 		let j = if cfg!(target_endian = "big") { len - 1 - h } else { h };
 
-		let Some(hi) = nibble(hexstr[2 * h]) else {
-			return false;
-		};
-		let Some(lo) = nibble(hexstr[2 * h + 1]) else {
-			return false;
-		};
-		dest[j] = (hi << 4) | lo;
+		dest[j] = (nibble(hexstr[2 * h])? << 4) | nibble(hexstr[2 * h + 1])?;
 	}
 
-	true
+	Some(())
 }
 /* }}} */
 
 /* {{{ php_combined_lcg */
 fn combined_lcg() -> f64 {
 	if unsafe { !(*globals()).combined_lcg_seeded } {
-		let seed: u64 = php_random_value_silent().unwrap_or_else(|_| generate_fallback_seed());
+		let seed: u64 = csprng::value().unwrap_or_else(|_| generate_fallback_seed());
 
 		unsafe {
 			(*globals()).combined_lcg = [(seed & 0xffffffff) as i32, (seed >> 32) as i32];
@@ -441,7 +382,6 @@ fn mt_rand_range(min: zend_long, max: zend_long) -> zend_long {
 
 /// This is an inlined version of the RAND_RANGE_BADSCALING macro that does not invoke UB when encountering
 /// (max - min) > ZEND_LONG_MAX.
-#[inline(always)]
 pub fn range_badscaling(r: u64, min: zend_long, max: zend_long) -> zend_long {
 	let offset = ((max as f64 - min as f64 + 1.0) * (r as f64 / (PHP_MT_RAND_MAX as f64 + 1.0))) as zend_ulong;
 
@@ -451,7 +391,7 @@ pub fn range_badscaling(r: u64, min: zend_long, max: zend_long) -> zend_long {
 /* {{{ php_mt_rand_common
  * rand() allows min > max, mt_rand does not */
 fn mt_rand_common(min: zend_long, max: zend_long) -> zend_long {
-	if default_engine().mt19937_mode() == Some(MT_RAND_MT19937) {
+	if default_engine().legacy_mt19937().is_none() {
 		return mt_rand_range(min, max);
 	}
 
@@ -494,6 +434,7 @@ php_function! {
 			None => seed_default(state),
 			Some(seed) => seed32(state, seed as u64 as u32),
 		}
+
 		unsafe { (*globals()).mt19937_seeded = true };
 
 		Ok(())
@@ -570,7 +511,7 @@ php_function! {
 		let mut bytes = ZStringBuilder::new(size as usize);
 
 		/* SAFETY: Everything is initialized on success. */
-		unsafe { bytes.fill_with(php_random_bytes_throw) }?;
+		unsafe { bytes.fill_with(csprng::fill) }.map_err(CsprngError::throw)?;
 
 		Ok(bytes.finish())
 	}
@@ -588,7 +529,7 @@ php_function! {
 			return Err(argument_value_error(1, c"must be less than or equal to argument #2 ($max)"));
 		}
 
-		php_random_int_throw(min, max)
+		csprng::int(min, max).map_err(CsprngError::throw)
 	}
 }
 /* }}} */
@@ -652,7 +593,7 @@ pub fn generate_fallback_seed_ex(state: &mut php_random_fallback_seed_state) -> 
 			}
 		}
 		/* CSPRNG. */
-		if let Ok(bytes) = php_random_value_silent::<[u8; 16]>() {
+		if let Ok(bytes) = csprng::value::<[u8; 16]>() {
 			c.update(&bytes);
 		}
 		/* Updated time. */
@@ -666,13 +607,8 @@ pub fn generate_fallback_seed_ex(state: &mut php_random_fallback_seed_state) -> 
 	state.seed = c.finish();
 	state.initialized = true;
 
-	let mut result: u64 = 0;
-
-	for i in 0..size_of::<u64>() {
-		result |= (state.seed[i] as u64) << (i * 8);
-	}
-
-	result
+	let [s0, s1, s2, s3, s4, s5, s6, s7, ..] = state.seed;
+	u64::from_le_bytes([s0, s1, s2, s3, s4, s5, s6, s7])
 }
 
 pub fn generate_fallback_seed() -> u64 {
@@ -818,12 +754,12 @@ assert_matches_header!(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn php_random_range32(engine: php_random_algo_with_state, umax: u32) -> u32 {
-	range32(unsafe { Engine::from_raw(engine) }, umax)
+	range32(unsafe { Engine::from_raw(engine) }, umax).unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn php_random_range64(engine: php_random_algo_with_state, umax: u64) -> u64 {
-	range64(unsafe { Engine::from_raw(engine) }, umax)
+	range64(unsafe { Engine::from_raw(engine) }, umax).unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]
@@ -887,7 +823,7 @@ pub unsafe extern "C" fn php_random_bin2hex_le(ptr: *const c_void, len: usize) -
 pub unsafe extern "C" fn php_random_hex2bin_le(hexstr: *mut zend_string, dest: *mut c_void) -> bool {
 	unsafe {
 		let hexstr = ZStr::from_ptr(hexstr).as_bytes();
-		hex2bin(hexstr, core::slice::from_raw_parts_mut(dest.cast(), hexstr.len() >> 1))
+		hex2bin(hexstr, core::slice::from_raw_parts_mut(dest.cast(), hexstr.len() >> 1)).is_some()
 	}
 }
 

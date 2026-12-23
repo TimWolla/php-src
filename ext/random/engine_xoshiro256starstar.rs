@@ -15,30 +15,21 @@
    +----------------------------------------------------------------------+
 */
 
+use crate::csprng;
 use crate::php_random::*;
-use crate::php_random_csprng::*;
 use zend::php_random_status_state_xoshiro256starstar as Xoshiro256StarStar;
 use zend::*;
-
-#[inline(always)]
 fn splitmix64(seed: &mut u64) -> u64 {
-	let mut r: u64;
-
 	*seed = seed.wrapping_add(0x9e3779b97f4a7c15);
-	r = *seed;
+
+	let mut r = *seed;
 	r = (r ^ (r >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
 	r = (r ^ (r >> 27)).wrapping_mul(0x94d049bb133111eb);
 	r ^ (r >> 31)
 }
 
-#[inline(always)]
-const fn rotl(x: u64, k: u32) -> u64 {
-	x.rotate_left(k)
-}
-
-#[inline(always)]
 fn generate_state(s: &mut Xoshiro256StarStar) -> u64 {
-	let r = rotl(s.state[1].wrapping_mul(5), 7).wrapping_mul(9);
+	let r = s.state[1].wrapping_mul(5).rotate_left(7).wrapping_mul(9);
 	let t = s.state[1] << 17;
 
 	s.state[2] ^= s.state[0];
@@ -48,31 +39,27 @@ fn generate_state(s: &mut Xoshiro256StarStar) -> u64 {
 
 	s.state[2] ^= t;
 
-	s.state[3] = rotl(s.state[3], 45);
+	s.state[3] = s.state[3].rotate_left(45);
 
 	r
 }
 
 fn jump(state: &mut Xoshiro256StarStar, jmp: &[u64; 4]) {
-	let (mut s0, mut s1, mut s2, mut s3) = (0u64, 0u64, 0u64, 0u64);
+	let mut new_state = [0; 4];
 
-	for i in 0..4 {
-		for j in 0..64 {
-			if (jmp[i] & 1 << j) != 0 {
-				s0 ^= state.state[0];
-				s1 ^= state.state[1];
-				s2 ^= state.state[2];
-				s3 ^= state.state[3];
+	for word in jmp {
+		for bit in 0..u64::BITS {
+			if (word & 1 << bit) != 0 {
+				for (new, old) in new_state.iter_mut().zip(state.state) {
+					*new ^= old;
+				}
 			}
 
 			generate_state(state);
 		}
 	}
 
-	state.state[0] = s0;
-	state.state[1] = s1;
-	state.state[2] = s2;
-	state.state[3] = s3;
+	state.state = new_state;
 }
 
 const JUMP: [u64; 4] = [0x180ec6d33cfd0aba, 0xd5a61266f0c9392c, 0xa9582618e03fc9aa, 0x39abdc4529b1661c];
@@ -83,21 +70,12 @@ pub fn seed256(state: &mut Xoshiro256StarStar, s: [u64; 4]) {
 }
 
 fn seed64(state: &mut Xoshiro256StarStar, mut seed: u64) {
-	let mut s: [u64; 4] = [0; 4];
-
-	s[0] = splitmix64(&mut seed);
-	s[1] = splitmix64(&mut seed);
-	s[2] = splitmix64(&mut seed);
-	s[3] = splitmix64(&mut seed);
-
-	seed256(state, s);
+	seed256(state, core::array::from_fn(|_| splitmix64(&mut seed)));
 }
 
 /* SAFETY: The state is an array of integers and ALGO is defined for it below. */
 unsafe impl Algo for Xoshiro256StarStar {
 	const ALGO: &'static php_random_algo = &php_random_algo_xoshiro256starstar;
-
-	#[inline(always)]
 	fn generate(&mut self) -> php_random_result {
 		php_random_result {
 			size: size_of::<u64>(),
@@ -107,30 +85,24 @@ unsafe impl Algo for Xoshiro256StarStar {
 }
 
 impl SerializableAlgo for Xoshiro256StarStar {
-	fn serialize(&self, data: &mut ZArrMut) -> bool {
-		for i in 0..4 {
-			data.push(bin2hex_le(&self.state[i]));
+	fn serialize(&self, data: &mut ZArrMut) {
+		for word in &self.state {
+			data.push(bin2hex_le(word));
 		}
-
-		true
 	}
 
-	fn unserialize(&mut self, data: ZArr) -> bool {
+	fn unserialize(&mut self, data: ZArr) -> Option<()> {
 		/* Verify the expected number of elements, this implicitly ensures that no additional elements are present. */
-		if data.len() != 4 {
-			return false;
+		if data.len() as usize != self.state.len() {
+			return None;
 		}
 
-		for i in 0..4 {
-			let Some(t) = data.get_str(i as zend_ulong) else {
-				return false;
-			};
-			if !hex2bin_le(t, &mut self.state[i]) {
-				return false;
-			}
+		for (i, word) in (0..).zip(&mut self.state) {
+			hex2bin_le(data.get_str(i)?, word)?;
 		}
 
-		self.state != [0; 4]
+		/* An all-zero state is invalid. */
+		(self.state != [0; 4]).then_some(())
 	}
 }
 
@@ -170,41 +142,26 @@ php_method! {
 		let state = this.state();
 
 		match seed {
-			None => {
-				let mut t: [u64; 4];
-
-				loop {
-					t = php_random_value_throw()
-						.map_err(|_| throw_exception(RandomException(), c"Failed to generate a random seed", 0))?;
-					if t != [0; 4] {
-						break;
-					}
+			None => loop {
+				let seed = csprng::seed()?;
+				if seed != [0; 4] {
+					seed256(state, seed);
+					break;
 				}
-
-				seed256(state, t);
-			}
-			Some(StrOrLong::Str(str_seed)) => {
+			},
+			Some(StrOrLong::Str(seed)) => {
 				/* char (byte: 8 bit) * 32 = 256 bits */
-				let Ok(bytes) = <&[u8; 32]>::try_from(str_seed.as_bytes()) else {
+				let Some(seed) = seed_from_le_bytes(seed.as_bytes()) else {
 					return Err(argument_value_error(1, c"must be a 32 byte (256 bit) string"));
 				};
 
-				let mut t: [u64; 4] = [0; 4];
-
-				/* Endianness safe copy */
-				for i in 0..4 {
-					for j in 0..8 {
-						t[i] += (bytes[(i * 8) + j] as u64) << (j * 8);
-					}
-				}
-
-				if t == [0; 4] {
+				if seed == [0; 4] {
 					return Err(argument_value_error(1, c"must not consist entirely of NUL bytes"));
 				}
 
-				seed256(state, t);
+				seed256(state, seed);
 			}
-			Some(StrOrLong::Long(int_seed)) => seed64(state, int_seed as u64),
+			Some(StrOrLong::Long(seed)) => seed64(state, seed as u64),
 		}
 
 		Ok(())

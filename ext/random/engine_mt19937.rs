@@ -74,8 +74,8 @@
 	SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
+use crate::csprng;
 use crate::php_random::*;
-use crate::php_random_csprng::*;
 use crate::random::generate_fallback_seed;
 use zend::php_random_status_state_mt19937 as Mt19937;
 use zend::*;
@@ -87,31 +87,29 @@ const M: usize = 397; /* a period parameter */
 const _: fn(&Mt19937) -> &[u32; N] = |s| &s.state;
 
 /// mask all but highest   bit of u
-#[inline(always)]
 const fn hiBit(u: u32) -> u32 {
 	u & 0x80000000
 }
+
 /// mask all but lowest    bit of u
-#[inline(always)]
 const fn loBit(u: u32) -> u32 {
 	u & 0x00000001
 }
+
 /// mask     the highest   bit of u
-#[inline(always)]
 const fn loBits(u: u32) -> u32 {
 	u & 0x7FFFFFFF
 }
+
 /// move hi bit of u to hi bit of v
-#[inline(always)]
 const fn mixBits(u: u32, v: u32) -> u32 {
 	hiBit(u) | loBits(v)
 }
 
-#[inline(always)]
 const fn twist(m: u32, u: u32, v: u32) -> u32 {
 	m ^ (mixBits(u, v) >> 1) ^ (loBit(v).wrapping_neg() & 0x9908b0df)
 }
-#[inline(always)]
+
 const fn twist_php(m: u32, u: u32, v: u32) -> u32 {
 	m ^ (mixBits(u, v) >> 1) ^ (loBit(u).wrapping_neg() & 0x9908b0df)
 }
@@ -160,8 +158,6 @@ pub fn seed32(state: &mut Mt19937, seed: u32) {
 /* SAFETY: The state consists of integers and ALGO is defined for it below. */
 unsafe impl Algo for Mt19937 {
 	const ALGO: &'static php_random_algo = &php_random_algo_mt19937;
-
-	#[inline(always)]
 	fn generate(&mut self) -> php_random_result {
 		if self.count >= N as u32 {
 			mt19937_reload(self);
@@ -181,47 +177,35 @@ unsafe impl Algo for Mt19937 {
 }
 
 impl SerializableAlgo for Mt19937 {
-	fn serialize(&self, data: &mut ZArrMut) -> bool {
-		for i in 0..N {
-			data.push(bin2hex_le(&self.state[i]));
+	fn serialize(&self, data: &mut ZArrMut) {
+		for word in &self.state {
+			data.push(bin2hex_le(word));
 		}
 		data.push(self.count as zend_long);
 		data.push(self.mode as zend_long);
-
-		true
 	}
 
-	fn unserialize(&mut self, data: ZArr) -> bool {
+	fn unserialize(&mut self, data: ZArr) -> Option<()> {
 		/* Verify the expected number of elements, this implicitly ensures that no additional elements are present. */
-		if data.len() != (N + 2) as u32 {
-			return false;
+		if data.len() as usize != N + 2 {
+			return None;
 		}
 
-		for i in 0..N {
-			let Some(t) = data.get_str(i as zend_ulong) else {
-				return false;
-			};
-			if !hex2bin_le(t, &mut self.state[i]) {
-				return false;
-			}
+		for (i, word) in (0..).zip(&mut self.state) {
+			hex2bin_le(data.get_str(i)?, word)?;
 		}
-		let Some(t) = data.get_long(N as zend_ulong) else {
-			return false;
-		};
-		self.count = t as u32;
+
+		self.count = data.get_long(N as zend_ulong)? as u32;
 		if self.count > N as u32 {
-			return false;
+			return None;
 		}
 
-		let Some(t) = data.get_long(N as zend_ulong + 1) else {
-			return false;
-		};
-		self.mode = t as php_random_mt19937_mode;
+		self.mode = data.get_long(N as zend_ulong + 1)? as php_random_mt19937_mode;
 		if self.mode != MT_RAND_MT19937 && self.mode != MT_RAND_PHP {
-			return false;
+			return None;
 		}
 
-		true
+		Some(())
 	}
 }
 
@@ -230,7 +214,7 @@ pub static php_random_algo_mt19937: php_random_algo = php_random_algo_serializab
 
 /* {{{ php_random_mt19937_seed_default */
 pub fn seed_default(state: &mut Mt19937) {
-	let seed: u32 = php_random_value_silent().unwrap_or_else(|_| generate_fallback_seed() as u32);
+	let seed: u32 = csprng::value().unwrap_or_else(|_| generate_fallback_seed() as u32);
 
 	seed32(state, seed);
 }
@@ -261,8 +245,7 @@ php_method! {
 		let seed = match seed {
 			Some(seed) => seed,
 			/* MT19937 has a very large state, uses CSPRNG for seeding only */
-			None => php_random_value_throw()
-				.map_err(|_| throw_exception(RandomException(), c"Failed to generate a random seed", 0))?,
+			None => csprng::seed()?,
 		};
 
 		seed32(state, seed as u32);
@@ -279,14 +262,8 @@ php_method! {
 
 		let generated = this.engine().generate()?;
 
-		let mut bytes = ZStringBuilder::new(generated.size);
-
 		/* Endianness safe copy */
-		for i in 0..generated.size {
-			bytes.push([((generated.result >> (i * 8)) & 0xff) as u8]);
-		}
-
-		Ok(bytes.finish())
+		Ok(ZStringBuilder::from_bytes(&generated.result.to_le_bytes()[..generated.size]).finish())
 	}
 }
 /* }}} */
@@ -302,11 +279,7 @@ php_method! {
 		retval.as_mut().push(ZVal::empty_array());
 
 		/* state */
-		let mut t = ZArray::new();
-		if this.engine().serialize(&mut t) != Some(true) {
-			return Err(throw_exception(ClassEntry::Exception(), c"Engine serialize failed", 0));
-		}
-		retval.as_mut().push(t);
+		retval.as_mut().push(this.engine().serialize()?);
 
 		Ok(retval)
 	}
@@ -319,28 +292,20 @@ php_method! {
 		let mut args = args.parse(1..=1)?;
 		let d: ZArr = args.required()?;
 
-		/* Verify the expected number of elements, this implicitly ensures that no additional elements are present. */
-		if d.len() != 2 {
-			return Err(this.throw_invalid_serialization_data());
-		}
+		let load = || {
+			/* Verify the expected number of elements, this implicitly ensures that no additional elements are present. */
+			if d.len() != 2 {
+				return None;
+			}
 
-		/* members */
-		let Some(t) = d.get_array(0) else {
-			return Err(this.throw_invalid_serialization_data());
+			/* members */
+			this.std().load_properties(d.get_array(0)?).ok()?;
+
+			/* state */
+			this.engine().unserialize(d.get_array(1)?)
 		};
-		if this.std().load_properties(t).is_err() {
-			return Err(this.throw_invalid_serialization_data());
-		}
 
-		/* state */
-		let Some(t) = d.get_array(1) else {
-			return Err(this.throw_invalid_serialization_data());
-		};
-		if !this.engine().unserialize(t) {
-			return Err(this.throw_invalid_serialization_data());
-		}
-
-		Ok(())
+		load().ok_or_else(|| this.throw_invalid_serialization_data())
 	}
 }
 /* }}} */
@@ -352,12 +317,9 @@ php_method! {
 
 		let mut retval = this.std().dup_properties();
 
-		let mut t = ZArray::new();
-		if let Some(success) = this.engine().serialize(&mut t) {
-			if !success {
-				return Err(throw_exception(ClassEntry::Exception(), c"Engine serialize failed", 0));
-			}
-			retval.as_mut().add(c"__states", t);
+		let engine = this.engine();
+		if engine.is_serializable() {
+			retval.as_mut().add(c"__states", engine.serialize()?);
 		}
 
 		Ok(retval)

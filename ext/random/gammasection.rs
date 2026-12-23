@@ -31,12 +31,6 @@ use zend::{assert_matches_header, php_random_algo_with_state};
 /* There are no hexadecimal floating point literals in Rust: 0x1p+2 and 0x1p-2. */
 const P2: f64 = 4.0;
 const M2: f64 = 0.25;
-
-#[inline(always)]
-const fn fabs(x: f64) -> f64 {
-	x.abs()
-}
-
 fn nextafter(from: f64, to: f64) -> f64 {
 	unsafe { zend::nextafter(from, to) }
 }
@@ -54,7 +48,7 @@ fn gamma_high(x: f64) -> f64 {
 }
 
 fn gamma_max(x: f64, y: f64) -> f64 {
-	if fabs(x) > fabs(y) { gamma_high(x) } else { gamma_low(y) }
+	if x.abs() > y.abs() { gamma_high(x) } else { gamma_low(y) }
 }
 
 /// Returns (vhi, vlo)
@@ -64,13 +58,11 @@ fn splitint64(v: u64) -> (f64, f64) {
 
 fn ceilint(a: f64, b: f64, g: f64) -> u64 {
 	let s = b / g - a / g;
-	let e: f64;
-
-	if fabs(a) <= fabs(b) {
-		e = -a / g - (s - b / g);
+	let e = if a.abs() <= b.abs() {
+		-a / g - (s - b / g)
 	} else {
-		e = b / g - (s + a / g);
-	}
+		b / g - (s + a / g)
+	};
 
 	let si = ceil(s);
 
@@ -78,6 +70,25 @@ fn ceilint(a: f64, b: f64, g: f64) -> u64 {
 	 * reachable: For min = max = -f64::MAX s is NaN, which is cast to 0 in Rust
 	 * and commonly to 1 << 63 in C on x86-64. */
 	if s != si { si as u64 } else { (si as u64).wrapping_add((e > 0.0) as u64) }
+}
+
+/// min + k * g, without overflowing in between
+fn from_min(min: f64, k: u64, g: f64) -> f64 {
+	let (k_hi, k_lo) = splitint64(k);
+
+	P2 * (min * M2 + k_hi * g) + k_lo * g
+}
+
+/// max - k * g, without overflowing in between
+fn from_max(max: f64, k: u64, g: f64) -> f64 {
+	let (k_hi, k_lo) = splitint64(k);
+
+	P2 * (max * M2 - k_hi * g) - k_lo * g
+}
+
+/// If an exception is thrown C continues with 0, thus returning a regular float.
+fn random_range64(engine: Engine, umax: u64) -> u64 {
+	range64(engine, umax).unwrap_or(0)
 }
 
 pub fn closed_open(engine: Engine, min: f64, max: f64) -> f64 {
@@ -88,20 +99,12 @@ pub fn closed_open(engine: Engine, min: f64, max: f64) -> f64 {
 		return f64::NAN;
 	}
 
-	let k = 1 + range64(engine, hi - 1); /* [1, hi] */
+	let k = 1 + random_range64(engine, hi - 1); /* [1, hi] */
 
-	if fabs(min) <= fabs(max) {
-		if k == hi {
-			min
-		} else {
-			let (k_hi, k_lo) = splitint64(k);
-
-			P2 * (max * M2 - k_hi * g) - k_lo * g
-		}
+	if min.abs() <= max.abs() {
+		if k == hi { min } else { from_max(max, k, g) }
 	} else {
-		let (k_hi, k_lo) = splitint64(k - 1);
-
-		P2 * (min * M2 + k_hi * g) + k_lo * g
+		from_min(min, k - 1, g)
 	}
 }
 
@@ -113,24 +116,12 @@ pub fn closed_closed(engine: Engine, min: f64, max: f64) -> f64 {
 		return f64::NAN;
 	}
 
-	let k = range64(engine, hi); /* [0, hi] */
+	let k = random_range64(engine, hi); /* [0, hi] */
 
-	if fabs(min) <= fabs(max) {
-		if k == hi {
-			min
-		} else {
-			let (k_hi, k_lo) = splitint64(k);
-
-			P2 * (max * M2 - k_hi * g) - k_lo * g
-		}
+	if min.abs() <= max.abs() {
+		if k == hi { min } else { from_max(max, k, g) }
 	} else {
-		if k == hi {
-			max
-		} else {
-			let (k_hi, k_lo) = splitint64(k);
-
-			P2 * (min * M2 + k_hi * g) + k_lo * g
-		}
+		if k == hi { max } else { from_min(min, k, g) }
 	}
 }
 
@@ -142,20 +133,12 @@ pub fn open_closed(engine: Engine, min: f64, max: f64) -> f64 {
 		return f64::NAN;
 	}
 
-	let k = range64(engine, hi - 1); /* [0, hi - 1] */
+	let k = random_range64(engine, hi - 1); /* [0, hi - 1] */
 
-	if fabs(min) <= fabs(max) {
-		let (k_hi, k_lo) = splitint64(k);
-
-		P2 * (max * M2 - k_hi * g) - k_lo * g
+	if min.abs() <= max.abs() {
+		from_max(max, k, g)
 	} else {
-		if k == (hi - 1) {
-			max
-		} else {
-			let (k_hi, k_lo) = splitint64(k + 1);
-
-			P2 * (min * M2 + k_hi * g) + k_lo * g
-		}
+		if k == hi - 1 { max } else { from_min(min, k + 1, g) }
 	}
 }
 
@@ -167,17 +150,9 @@ pub fn open_open(engine: Engine, min: f64, max: f64) -> f64 {
 		return f64::NAN;
 	}
 
-	let k = 1 + range64(engine, hi - 2); /* [1, hi - 1] */
+	let k = 1 + random_range64(engine, hi - 2); /* [1, hi - 1] */
 
-	if fabs(min) <= fabs(max) {
-		let (k_hi, k_lo) = splitint64(k);
-
-		P2 * (max * M2 - k_hi * g) - k_lo * g
-	} else {
-		let (k_hi, k_lo) = splitint64(k);
-
-		P2 * (min * M2 + k_hi * g) + k_lo * g
-	}
+	if min.abs() <= max.abs() { from_max(max, k, g) } else { from_min(min, k, g) }
 }
 
 /* The C API */

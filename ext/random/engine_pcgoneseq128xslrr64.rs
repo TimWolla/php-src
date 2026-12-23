@@ -14,69 +14,94 @@
    +----------------------------------------------------------------------+
 */
 
+use crate::csprng;
 use crate::php_random::*;
-use crate::php_random_csprng::*;
-use crate::php_random_uint128::*;
 use zend::php_random_status_state_pcgoneseq128xslrr64 as PcgOneseq128XslRr64;
 use zend::*;
 
-#[inline(always)]
-fn step(s: &mut PcgOneseq128XslRr64) {
-	s.state = php_random_uint128_t::from_u128(php_random_uint128_add(
-		php_random_uint128_multiply(s.state.to_u128(), php_random_uint128_constant(2549297995355413924, 4865540595714422341)),
-		php_random_uint128_constant(6364136223846793005, 1442695040888963407),
-	));
+/// php_random_uint128_t is the same as u128 if the C compiler supports __uint128_t and a struct
+/// with two halves if it does not.
+trait Uint128 {
+	fn from_u128(num: u128) -> Self;
+	fn to_u128(self) -> u128;
+}
+
+#[cfg(target_pointer_width = "64")]
+impl Uint128 for php_random_uint128_t {
+	fn from_u128(num: u128) -> Self {
+		num
+	}
+
+	fn to_u128(self) -> u128 {
+		self
+	}
+}
+
+#[cfg(not(target_pointer_width = "64"))]
+impl Uint128 for php_random_uint128_t {
+	fn from_u128(num: u128) -> Self {
+		Self { hi: (num >> 64) as u64, lo: num as u64 }
+	}
+
+	fn to_u128(self) -> u128 {
+		from_halves([self.hi, self.lo])
+	}
+}
+
+const fn from_halves([hi, lo]: [u64; 2]) -> u128 {
+	(hi as u128) << 64 | lo as u128
+}
+
+const MULTIPLIER: u128 = from_halves([2549297995355413924, 4865540595714422341]);
+const INCREMENT: u128 = from_halves([6364136223846793005, 1442695040888963407]);
+
+const fn step(state: u128) -> u128 {
+	state.wrapping_mul(MULTIPLIER).wrapping_add(INCREMENT)
 }
 
 fn seed128(s: &mut PcgOneseq128XslRr64, seed: u128) {
-	s.state = php_random_uint128_t::from_u128(php_random_uint128_constant(0, 0));
-	step(s);
-	s.state = php_random_uint128_t::from_u128(php_random_uint128_add(s.state.to_u128(), seed));
-	step(s);
+	s.state = php_random_uint128_t::from_u128(step(step(0).wrapping_add(seed)));
 }
 
 /* SAFETY: The state is an integer and ALGO is defined for it below. */
 unsafe impl Algo for PcgOneseq128XslRr64 {
 	const ALGO: &'static php_random_algo = &php_random_algo_pcgoneseq128xslrr64;
 
-	#[inline(always)]
 	fn generate(&mut self) -> php_random_result {
-		step(self);
+		let state = step(self.state.to_u128());
+		self.state = php_random_uint128_t::from_u128(state);
+
+		/* XSL RR */
+		let xored = (state >> 64) as u64 ^ state as u64;
 
 		php_random_result {
 			size: size_of::<u64>(),
-			result: php_random_pcgoneseq128xslrr64_rotr64(self.state.to_u128()),
+			result: xored.rotate_right((state >> 122) as u32),
 		}
 	}
 }
 
 impl SerializableAlgo for PcgOneseq128XslRr64 {
-	fn serialize(&self, data: &mut ZArrMut) -> bool {
-		data.push(bin2hex_le(&php_random_uint128_hi(self.state.to_u128())));
-		data.push(bin2hex_le(&php_random_uint128_lo(self.state.to_u128())));
+	fn serialize(&self, data: &mut ZArrMut) {
+		let state = self.state.to_u128();
 
-		true
+		data.push(bin2hex_le(&((state >> 64) as u64)));
+		data.push(bin2hex_le(&(state as u64)));
 	}
 
-	fn unserialize(&mut self, data: ZArr) -> bool {
-		let mut u: [u64; 2] = [0; 2];
-
+	fn unserialize(&mut self, data: ZArr) -> Option<()> {
 		/* Verify the expected number of elements, this implicitly ensures that no additional elements are present. */
 		if data.len() != 2 {
-			return false;
+			return None;
 		}
 
-		for i in 0..2 {
-			let Some(t) = data.get_str(i as zend_ulong) else {
-				return false;
-			};
-			if !hex2bin_le(t, &mut u[i]) {
-				return false;
-			}
+		let mut halves = [0; 2];
+		for (i, half) in (0..).zip(&mut halves) {
+			hex2bin_le(data.get_str(i)?, half)?;
 		}
-		self.state = php_random_uint128_t::from_u128(php_random_uint128_constant(u[0], u[1]));
+		self.state = php_random_uint128_t::from_u128(from_halves(halves));
 
-		true
+		Some(())
 	}
 }
 
@@ -85,25 +110,22 @@ pub static php_random_algo_pcgoneseq128xslrr64: php_random_algo = php_random_alg
 
 /* {{{ php_random_pcgoneseq128xslrr64_advance */
 fn advance(state: &mut PcgOneseq128XslRr64, mut advance: u64) {
-	let mut cur_mult = php_random_uint128_constant(2549297995355413924, 4865540595714422341);
-	let mut cur_plus = php_random_uint128_constant(6364136223846793005, 1442695040888963407);
-	let mut acc_mult = php_random_uint128_constant(0, 1);
-	let mut acc_plus = php_random_uint128_constant(0, 0);
+	let mut cur_mult = MULTIPLIER;
+	let mut cur_plus = INCREMENT;
+	let mut acc_mult: u128 = 1;
+	let mut acc_plus: u128 = 0;
 
 	while advance > 0 {
 		if (advance & 1) != 0 {
-			acc_mult = php_random_uint128_multiply(acc_mult, cur_mult);
-			acc_plus = php_random_uint128_add(php_random_uint128_multiply(acc_plus, cur_mult), cur_plus);
+			acc_mult = acc_mult.wrapping_mul(cur_mult);
+			acc_plus = acc_plus.wrapping_mul(cur_mult).wrapping_add(cur_plus);
 		}
-		cur_plus = php_random_uint128_multiply(php_random_uint128_add(cur_mult, php_random_uint128_constant(0, 1)), cur_plus);
-		cur_mult = php_random_uint128_multiply(cur_mult, cur_mult);
+		cur_plus = cur_mult.wrapping_add(1).wrapping_mul(cur_plus);
+		cur_mult = cur_mult.wrapping_mul(cur_mult);
 		advance /= 2;
 	}
 
-	state.state = php_random_uint128_t::from_u128(php_random_uint128_add(
-		php_random_uint128_multiply(acc_mult, state.state.to_u128()),
-		acc_plus,
-	));
+	state.state = php_random_uint128_t::from_u128(state.state.to_u128().wrapping_mul(acc_mult).wrapping_add(acc_plus));
 }
 /* }}} */
 
@@ -113,34 +135,16 @@ php_method! {
 		let mut args = args.parse(0..=1)?;
 		let seed: Option<StrOrLong> = args.optional(None)?;
 
-		let state = this.state();
+		let seed = match seed {
+			None => csprng::seed()?,
+			/* char (byte: 8 bit) * 16 = 128 bits */
+			Some(StrOrLong::Str(seed)) => seed_from_le_bytes(seed.as_bytes())
+				.map(from_halves)
+				.ok_or_else(|| argument_value_error(1, c"must be a 16 byte (128 bit) string"))?,
+			Some(StrOrLong::Long(seed)) => seed as u64 as u128,
+		};
 
-		match seed {
-			None => {
-				let s = php_random_value_throw::<u128>()
-					.map_err(|_| throw_exception(RandomException(), c"Failed to generate a random seed", 0))?;
-
-				seed128(state, s);
-			}
-			Some(StrOrLong::Str(str_seed)) => {
-				/* char (byte: 8 bit) * 16 = 128 bits */
-				let Ok(bytes) = <&[u8; 16]>::try_from(str_seed.as_bytes()) else {
-					return Err(argument_value_error(1, c"must be a 16 byte (128 bit) string"));
-				};
-
-				let mut t: [u64; 2] = [0; 2];
-
-				/* Endianness safe copy */
-				for i in 0..2 {
-					for j in 0..8 {
-						t[i] += (bytes[(i * 8) + j] as u64) << (j * 8);
-					}
-				}
-
-				seed128(state, php_random_uint128_constant(t[0], t[1]));
-			}
-			Some(StrOrLong::Long(int_seed)) => seed128(state, php_random_uint128_constant(0, int_seed as u64)),
-		}
+		seed128(this.state(), seed);
 
 		Ok(())
 	}

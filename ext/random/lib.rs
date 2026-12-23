@@ -14,12 +14,11 @@
    +----------------------------------------------------------------------+
 */
 
-//! ext/random/ in Rust. This is a port of the C implementation that intentionally stays
-//! close to the original: Each .rs file corresponds to the .c file of the same name.
+//! ext/random/ in Rust. Each .rs file corresponds to the .c file of the same name and
+//! php_random.rs corresponds to php_random.h.
 //!
-//! `use zend::*` is the equivalent of including the headers. This includes the functions
-//! in php_random.h: Just like in C they are called by means of their external declaration,
-//! unless they are defined in the same file.
+//! The functions of the C API are defined at the end of each file. They are thin wrappers for
+//! use by C code, Rust code calls the underlying functions instead.
 #![no_std]
 #![allow(non_camel_case_types, non_snake_case, non_upper_case_globals)]
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -33,8 +32,6 @@ mod engine_user;
 mod engine_xoshiro256starstar;
 mod gammasection;
 mod php_random;
-mod php_random_csprng;
-mod php_random_uint128;
 mod random;
 mod randomizer;
 mod zend_utils;
