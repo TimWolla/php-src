@@ -12,12 +12,14 @@ PHP_RUST_LINK = CC="$(CC)" OBJCOPY="$(OBJCOPY)" $(SHELL) $(srcdir)/link.sh
 $(builddir)/build/bindings/zend.rs: $(srcdir)/bindings.h $(srcdir)/bindgen.args $(srcdir)/bindgen.sh
 	$(PHP_BINDGEN) $(srcdir) $@ $(PHP_BINDGEN_CFLAGS)
 
-# A single call to Cargo builds all of the crates.
+# A single call to Cargo builds all of the crates. There is no unwinder, thus this requires
+# panic=abort. Extensions outside of php-src do not need to configure it on their own.
 $(builddir)/build/crates.stamp: $(srcdir)/src/*.rs $(srcdir)/Cargo.toml \
-		$(top_srcdir)/Cargo.toml $(top_srcdir)/Cargo.lock $(builddir)/build/bindings/zend.rs
+		$(top_srcdir)/Cargo.toml $(PHP_CARGO_LOCK) $(builddir)/build/bindings/zend.rs
+	CARGO_PROFILE_DEV_PANIC=abort CARGO_PROFILE_RELEASE_PANIC=abort \
 	RUSTC="$(RUSTC)" RUSTFLAGS="$(PHP_RUSTFLAGS) $$RUSTFLAGS" \
 	PHP_RUST_BINDINGS="`pwd`/$(builddir)/build/bindings" \
-		$(CARGO) build --offline --locked $(PHP_CARGO_FLAGS) $(PHP_RUST_CRATES) \
+		$(CARGO) build $(PHP_CARGO_FLAGS) $(PHP_RUST_CRATES) \
 			--manifest-path $(top_srcdir)/Cargo.toml \
 			--target-dir $(builddir)/build/target
 	touch $@

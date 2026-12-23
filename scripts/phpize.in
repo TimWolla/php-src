@@ -150,6 +150,10 @@ phpize_copy_files()
 
   (cd "$phpdir" && cp -f $FILES_BUILD "$builddir"/build) || exit 1
   (cd "$phpdir" && cp -f $FILES "$builddir") || exit 1
+
+  # Do not keep anything that was built for a different version of PHP.
+  rm -rf build/rust
+  (cd "$phpdir" && cp -R rust "$builddir"/build) || exit 1
 }
 
 phpize_replace_prefix()

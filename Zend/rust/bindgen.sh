@@ -12,6 +12,8 @@ dir=$1
 out=$2
 shift 2
 
+mkdir -p "$(dirname "$out")"
+
 # shellcheck disable=SC2046
 exec ${BINDGEN:-bindgen} "$dir/bindings.h" \
 	--rust-target 1.85 \

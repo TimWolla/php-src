@@ -127,7 +127,7 @@ clean:
 	rm -f ext/opcache/jit/ir/ir_fold_hash.h
 	rm -f ext/opcache/jit/ir/ir_emit_x86.h
 	rm -f ext/opcache/jit/ir/ir_emit_aarch64.h
-	rm -rf Zend/rust/build
+	rm -rf Zend/rust/build build/rust/build
 
 distclean: clean
 	rm -f Makefile config.cache config.log config.status Makefile.objects Makefile.fragments libtool main/php_config.h main/internal_functions_cli.c main/internal_functions.c Zend/zend_dtrace_gen.h Zend/zend_dtrace_gen.h.bak Zend/zend_config.h

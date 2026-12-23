@@ -1741,27 +1741,27 @@ dnl PHP_RUSTFLAGS and PHP_CARGO_FLAGS.
 dnl
 AC_DEFUN([PHP_PROG_RUST],[
   AS_CASE([$host_os], [linux*],,
-    [AC_MSG_ERROR([--enable-rust currently supports Linux only])])
+    [AC_MSG_ERROR([Rust is currently supported on Linux only])])
 
   AC_CHECK_PROG([CARGO], [cargo], [cargo])
   AC_CHECK_PROG([RUSTC], [rustc], [rustc])
   AC_CHECK_PROG([BINDGEN], [bindgen], [bindgen])
   AC_CHECK_TOOL([OBJCOPY], [objcopy])
 
-  AS_VAR_IF([CARGO],, [AC_MSG_ERROR([cargo is required for --enable-rust])])
-  AS_VAR_IF([RUSTC],, [AC_MSG_ERROR([rustc is required for --enable-rust])])
+  AS_VAR_IF([CARGO],, [AC_MSG_ERROR([cargo is required to compile Rust])])
+  AS_VAR_IF([RUSTC],, [AC_MSG_ERROR([rustc is required to compile Rust])])
   AS_VAR_IF([BINDGEN],, [AC_MSG_ERROR(m4_text_wrap([
-    bindgen is required for --enable-rust, it is available in the package
+    bindgen is required to compile Rust, it is available in the package
     manager of your system or by using "cargo install bindgen-cli".
   ]))])
 
-  AS_VAR_IF([OBJCOPY],, [AC_MSG_ERROR([objcopy is required for --enable-rust])])
+  AS_VAR_IF([OBJCOPY],, [AC_MSG_ERROR([objcopy is required to compile Rust])])
 
   AC_MSG_CHECKING([for rustc version])
   php_rustc_version=$($RUSTC --version | cut -d ' ' -f 2 2>/dev/null)
   AS_VERSION_COMPARE([$php_rustc_version], [$1],
     [AC_MSG_RESULT([$php_rustc_version (too old)])
-    AC_MSG_ERROR([rustc $1 or newer is required for --enable-rust])],
+    AC_MSG_ERROR([rustc $1 or newer is required to compile Rust])],
     [AC_MSG_RESULT([$php_rustc_version (ok)])],
     [AC_MSG_RESULT([$php_rustc_version (ok)])])
 
@@ -1769,14 +1769,15 @@ AC_DEFUN([PHP_PROG_RUST],[
   php_bindgen_version=$($BINDGEN --version | cut -d ' ' -f 2 2>/dev/null)
   AS_VERSION_COMPARE([$php_bindgen_version], [$2],
     [AC_MSG_RESULT([$php_bindgen_version (too old)])
-    AC_MSG_ERROR([bindgen $2 or newer is required for --enable-rust])],
+    AC_MSG_ERROR([bindgen $2 or newer is required to compile Rust])],
     [AC_MSG_RESULT([$php_bindgen_version (ok)])],
     [AC_MSG_RESULT([$php_bindgen_version (ok)])])
 
   dnl The equivalent of ZTS and ZEND_DEBUG for conditional compilation.
   PHP_RUSTFLAGS=
-  AS_VAR_IF([enable_zts], [yes],
-    [AS_VAR_APPEND([PHP_RUSTFLAGS], [" --cfg zts"])])
+  if test "$enable_zts" = "yes" || test "$PHP_THREAD_SAFETY" = "yes"; then
+    AS_VAR_APPEND([PHP_RUSTFLAGS], [" --cfg zts"])
+  fi
   AS_VAR_IF([ZEND_DEBUG], [yes],
     [AS_VAR_APPEND([PHP_RUSTFLAGS], [" --cfg zend_debug"])])
 
@@ -1791,10 +1792,31 @@ AC_DEFUN([PHP_PROG_RUST],[
   PHP_SUBST([OBJCOPY])
   PHP_SUBST([PHP_RUSTFLAGS])
   PHP_SUBST([PHP_CARGO_FLAGS])
+])
+
+dnl
+dnl PHP_SETUP_RUST
+dnl
+dnl Prepares the build for calling PHP_ADD_RUST_CRATE(), which does so on its own for
+dnl self-contained extensions.
+dnl
+AC_DEFUN([PHP_SETUP_RUST],[
+  PHP_PROG_RUST([1.85.0], [0.71.1])
+
+  dnl Extensions outside of php-src are not required to ship a lock file. When they
+  dnl do Cargo must be able to update the entry of the "zend" crate, because it
+  dnl depends on the PHP version. Thus --locked is only used by php-src itself.
+  AS_IF([test -f "$abs_srcdir/Cargo.lock"],
+    [PHP_CARGO_LOCK=$abs_srcdir/Cargo.lock])
+  PHP_SUBST([PHP_CARGO_LOCK])
 
   dnl Filled by PHP_ADD_RUST_CRATE().
   PHP_SUBST([PHP_RUST_CRATES])
   PHP_SUBST([PHP_RUST_STATIC_LIBS])
+
+  PHP_ADD_MAKEFILE_FRAGMENT([$abs_srcdir/]PHP_RUST_DIR()[/Makefile.frag],
+    [$abs_srcdir/]PHP_RUST_DIR(),
+    PHP_RUST_DIR())
 ])
 
 dnl
@@ -1804,12 +1826,20 @@ dnl Adds the part of an extension that is written in Rust to the build. Call thi
 dnl after PHP_NEW_EXTENSION and with the same value for "shared".
 dnl
 dnl The directory of the extension must contain a crate called "php_<extname>" of
-dnl the type "staticlib", which is a member of the workspace in the top-level Cargo.toml.
-dnl If it needs more than what is provided by Zend/rust, then it must also contain the
-dnl files bindings.h and bindgen.args, see Zend/rust/bindgen.sh.
+dnl the type "staticlib". If it needs more than what is provided by the "zend" crate,
+dnl then it must also contain the files bindings.h and bindgen.args, see
+dnl Zend/rust/bindgen.sh.
+dnl
+dnl Within php-src the crate must be a member of the workspace in the top-level
+dnl Cargo.toml. In a self-contained extension it must depend on the copy of the "zend"
+dnl crate that is provided by phpize:
+dnl
+dnl   zend = { path = "build/rust" }
 dnl
 AC_DEFUN([PHP_ADD_RUST_CRATE],[
-  php_rust_build=Zend/rust/build
+  AC_REQUIRE([PHP_SETUP_RUST])
+  php_rust_dir=PHP_RUST_DIR()
+  php_rust_build=$php_rust_dir/build
   php_rust_lib=$php_rust_build/target/$PHP_CARGO_PROFILE/libphp_$1.a
   AS_VAR_APPEND([PHP_RUST_CRATES], [" -p php_$1"])
 
@@ -1819,7 +1849,7 @@ EOF
 
   AS_IF([test -f "$ext_srcdir/bindings.h"], [cat >>Makefile.objects<<EOF
 -include $php_rust_build/bindings/$1.dep
-$php_rust_build/bindings/$1.rs: $ext_srcdir/bindings.h $ext_srcdir/bindgen.args $abs_srcdir/Zend/rust/bindgen.sh
+$php_rust_build/bindings/$1.rs: $ext_srcdir/bindings.h $ext_srcdir/bindgen.args $abs_srcdir/$php_rust_dir/bindgen.sh
 	\$(PHP_BINDGEN) $ext_srcdir \[$]@ \$(PHP_BINDGEN_CFLAGS)
 $php_rust_build/crates.stamp: $php_rust_build/bindings/$1.rs
 EOF
@@ -1830,7 +1860,7 @@ EOF
   else
     AS_VAR_APPEND([shared_objects_$1], [" $php_rust_build/php_$1.lo"])
     cat >>Makefile.objects<<EOF
-$php_rust_build/php_$1.lo: $php_rust_build/crates.stamp $abs_srcdir/Zend/rust/link.sh
+$php_rust_build/php_$1.lo: $php_rust_build/crates.stamp $abs_srcdir/$php_rust_dir/link.sh
 	\$(PHP_RUST_LINK) \[$]@ $php_rust_lib
 EOF
   fi

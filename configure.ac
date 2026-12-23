@@ -849,6 +849,7 @@ AS_VAR_IF([PHP_DEBUG_ASSERTIONS], [yes], [
   CXXFLAGS="$CXXFLAGS -UNDEBUG"
 ])
 
+AC_DEFUN([PHP_RUST_DIR],[Zend/rust])dnl
 PHP_ARG_ENABLE([rust],
   [whether to use Rust],
   [AS_HELP_STRING([--enable-rust],
@@ -858,7 +859,9 @@ PHP_ARG_ENABLE([rust],
   [no])
 
 AS_VAR_IF([PHP_RUST], [yes], [
-  PHP_PROG_RUST([1.85.0], [0.71.1])
+  PHP_SETUP_RUST
+  AS_VAR_APPEND([PHP_CARGO_FLAGS], [" --locked"])
+  AS_VAR_APPEND([PHP_GLOBAL_OBJS], [" Zend/rust/build/php_rust.lo"])
   AC_DEFINE([HAVE_RUST], [1],
     [Define to 1 if the Rust version of the parts of PHP where both are available
     is used.])
@@ -1849,13 +1852,6 @@ PHP_ADD_MAKEFILE_FRAGMENT([$abs_srcdir/scripts/Makefile.frag],
 PHP_ADD_MAKEFILE_FRAGMENT([$abs_srcdir/Zend/Makefile.frag],
   [$abs_srcdir/Zend],
   [Zend])
-AS_VAR_IF([PHP_RUST], [yes], [
-  PHP_ADD_BUILD_DIR([Zend/rust/build/bindings])
-  AS_VAR_APPEND([PHP_GLOBAL_OBJS], [" Zend/rust/build/php_rust.lo"])
-  PHP_ADD_MAKEFILE_FRAGMENT([$abs_srcdir/Zend/rust/Makefile.frag],
-    [$abs_srcdir/Zend/rust],
-    [Zend/rust])
-])
 
 AC_DEFINE([HAVE_BUILD_DEFS_H], [1],
   [Define to 1 if PHP has the <main/build-defs.h> header file.])

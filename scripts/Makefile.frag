@@ -27,15 +27,27 @@ BUILD_FILES_EXEC = \
 	build/config.guess \
 	build/config.sub
 
+# Everything that is needed to build extensions written in Rust. This is independent of PHP
+# itself being built with --enable-rust.
+BUILD_FILES_RUST = \
+	Zend/rust/Cargo.toml \
+	Zend/rust/Makefile.frag \
+	Zend/rust/bindgen.args \
+	Zend/rust/bindgen.sh \
+	Zend/rust/bindings.h \
+	Zend/rust/link.sh
+
 bin_SCRIPTS = phpize php-config
 man_PAGES = phpize php-config
 
 install-build:
 	@echo "Installing build environment:     $(INSTALL_ROOT)$(phpbuilddir)/"
-	@$(mkinstalldirs) $(INSTALL_ROOT)$(phpbuilddir) $(INSTALL_ROOT)$(bindir) && \
+	@$(mkinstalldirs) $(INSTALL_ROOT)$(phpbuilddir)/rust/src $(INSTALL_ROOT)$(bindir) && \
 	(cd $(top_srcdir) && \
 	$(INSTALL) $(BUILD_FILES_EXEC) $(INSTALL_ROOT)$(phpbuilddir) && \
-	$(INSTALL_DATA) $(BUILD_FILES) $(INSTALL_ROOT)$(phpbuilddir))
+	$(INSTALL_DATA) $(BUILD_FILES) $(INSTALL_ROOT)$(phpbuilddir) && \
+	$(INSTALL_DATA) $(BUILD_FILES_RUST) $(INSTALL_ROOT)$(phpbuilddir)/rust && \
+	$(INSTALL_DATA) Zend/rust/src/*.rs $(INSTALL_ROOT)$(phpbuilddir)/rust/src)
 
 install-programs:
 	@echo "Installing helper programs:       $(INSTALL_ROOT)$(bindir)/"
