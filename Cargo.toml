@@ -2,7 +2,7 @@
 # own: Cargo is called by the Makefile, which provides the bindings to the C headers.
 [workspace]
 resolver = "3"
-members = ["Zend/rust", "ext/ctype", "ext/random"]
+members = ["Zend/rust", "ext/ctype", "ext/random", "ext/zend_test"]
 
 [workspace.package]
 version = "0.0.0"

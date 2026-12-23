@@ -1,4 +1,4 @@
---allowlist-function _{0,2}zend_.*|_emalloc|_efree|_ecalloc|object_.*|gc_possible_root|zval_ptr_dtor|instanceof_function_slow|tsrm_.*
+--allowlist-function _{0,2}zend_.*|_emalloc|_erealloc|_efree|_femalloc|_ferealloc|_safe_femalloc|_ecalloc|object_.*|gc_possible_root|zval_ptr_dtor|instanceof_function_slow|tsrm_.*
 --allowlist-function php_error_docref|ap_php_snprintf
 --allowlist-function free|abort|write
 --allowlist-var executor_globals.*|zend_ce_.*|zend_empty_array|std_object_handlers

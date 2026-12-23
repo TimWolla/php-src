@@ -63,6 +63,8 @@ ZEND_BEGIN_MODULE_GLOBALS(zend_test)
 	zend_string *str_test;
 	zend_string *not_empty_str_test;
 	int zend_mm_custom_handlers_enabled;
+	// Owned by test.rs, always NULL in builds without Rust.
+	void *rust_strings;
 
 	// the previous heap that was found in ZendMM
 	zend_mm_heap* original_heap;
@@ -90,6 +92,20 @@ ZEND_END_MODULE_GLOBALS(zend_test)
 extern ZEND_DECLARE_MODULE_GLOBALS(zend_test)
 
 #define ZT_G(v) ZEND_MODULE_GLOBALS_ACCESSOR(zend_test, v)
+
+#ifdef HAVE_RUST
+/* Defined in test.rs. Symbols defined in Rust are always exported. ELF applies the strictest
+ * visibility of all the references to a symbol, thus make sure that they remain private. */
+# pragma GCC visibility push(hidden)
+ZEND_NAMED_FUNCTION(zend_test_rust_vec);
+ZEND_NAMED_FUNCTION(zend_test_rust_vec_fallible);
+ZEND_NAMED_FUNCTION(zend_test_rust_vec_overaligned);
+ZEND_NAMED_FUNCTION(zend_test_rust_vec_overaligned_fallible);
+ZEND_NAMED_FUNCTION(zend_test_rust_string);
+ZEND_NAMED_FUNCTION(zend_test_rust_persistent);
+void zend_test_rust_gshutdown(zend_zend_test_globals *globals);
+# pragma GCC visibility pop
+#endif
 
 struct bug79096 {
 	uint64_t a;

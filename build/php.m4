@@ -1804,8 +1804,9 @@ dnl Adds the part of an extension that is written in Rust to the build. Call thi
 dnl after PHP_NEW_EXTENSION and with the same value for "shared".
 dnl
 dnl The directory of the extension must contain a crate called "php_<extname>" of
-dnl the type "staticlib", which is a member of the workspace in the top-level Cargo.toml,
-dnl and the files bindings.h and bindgen.args, see Zend/rust/bindgen.sh.
+dnl the type "staticlib", which is a member of the workspace in the top-level Cargo.toml.
+dnl If it needs more than what is provided by Zend/rust, then it must also contain the
+dnl files bindings.h and bindgen.args, see Zend/rust/bindgen.sh.
 dnl
 AC_DEFUN([PHP_ADD_RUST_CRATE],[
   php_rust_build=Zend/rust/build
@@ -1813,11 +1814,16 @@ AC_DEFUN([PHP_ADD_RUST_CRATE],[
   AS_VAR_APPEND([PHP_RUST_CRATES], [" -p php_$1"])
 
   cat >>Makefile.objects<<EOF
+$php_rust_build/crates.stamp: $ext_srcdir/*.rs $ext_srcdir/Cargo.toml
+EOF
+
+  AS_IF([test -f "$ext_srcdir/bindings.h"], [cat >>Makefile.objects<<EOF
 -include $php_rust_build/bindings/$1.dep
 $php_rust_build/bindings/$1.rs: $ext_srcdir/bindings.h $ext_srcdir/bindgen.args $abs_srcdir/Zend/rust/bindgen.sh
 	\$(PHP_BINDGEN) $ext_srcdir \[$]@ \$(PHP_BINDGEN_CFLAGS)
-$php_rust_build/crates.stamp: $ext_srcdir/*.rs $ext_srcdir/Cargo.toml $php_rust_build/bindings/$1.rs
+$php_rust_build/crates.stamp: $php_rust_build/bindings/$1.rs
 EOF
+  ])
 
   if test "$2" != "shared" && test "$2" != "yes"; then
     AS_VAR_APPEND([PHP_RUST_STATIC_LIBS], [" $php_rust_lib"])

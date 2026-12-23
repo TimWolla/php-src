@@ -468,6 +468,15 @@ function zend_test_override_libxml_global_state(): void {}
 
     function zend_test_compile_to_ast(string $str): string {}
 
+#ifdef HAVE_RUST
+    function zend_test_rust_vec(int $elements): int {}
+    function zend_test_rust_vec_fallible(int $elements): int {}
+    function zend_test_rust_vec_overaligned(int $elements): int {}
+    function zend_test_rust_vec_overaligned_fallible(int $elements): int {}
+    function zend_test_rust_string(int $elements): string {}
+    function zend_test_rust_persistent(string $value): array {}
+#endif
+
     function zend_test_gh18756(): void {}
 
     function zend_test_opcache_preloading(): bool {}

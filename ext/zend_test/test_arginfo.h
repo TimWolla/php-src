@@ -1,5 +1,5 @@
 /* This is a generated file, edit test.stub.php instead.
- * Stub hash: 6afc9cb5957742a565c3a23bf6806de950fac77e
+ * Stub hash: 0b5dd32b4fba32808f4fbe250fb0cd3abab8b236
  * Has decl header: yes */
 
 #include "zend_attributes.h"
@@ -360,6 +360,26 @@ ZEND_END_ARG_INFO()
 
 #define arginfo_zend_test_compile_to_ast arginfo_zend_return_non_interned_string
 
+#if defined(HAVE_RUST)
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_zend_test_rust_vec, 0, 1, IS_LONG, 0)
+	ZEND_ARG_TYPE_INFO(0, elements, IS_LONG, 0)
+ZEND_END_ARG_INFO()
+
+#define arginfo_zend_test_rust_vec_fallible arginfo_zend_test_rust_vec
+
+#define arginfo_zend_test_rust_vec_overaligned arginfo_zend_test_rust_vec
+
+#define arginfo_zend_test_rust_vec_overaligned_fallible arginfo_zend_test_rust_vec
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_zend_test_rust_string, 0, 1, IS_STRING, 0)
+	ZEND_ARG_TYPE_INFO(0, elements, IS_LONG, 0)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_zend_test_rust_persistent, 0, 1, IS_ARRAY, 0)
+	ZEND_ARG_TYPE_INFO(0, value, IS_STRING, 0)
+ZEND_END_ARG_INFO()
+#endif
+
 #define arginfo_zend_test_gh18756 arginfo_zend_test_void_return
 
 #define arginfo_zend_test_opcache_preloading arginfo_zend_test_is_pcre_bundled
@@ -601,6 +621,14 @@ static ZEND_FUNCTION(zend_test_cast_fread);
 static ZEND_FUNCTION(zend_test_is_zend_ptr);
 static ZEND_FUNCTION(zend_test_log_err_debug);
 static ZEND_FUNCTION(zend_test_compile_to_ast);
+#if defined(HAVE_RUST)
+static ZEND_FUNCTION(zend_test_rust_vec);
+static ZEND_FUNCTION(zend_test_rust_vec_fallible);
+static ZEND_FUNCTION(zend_test_rust_vec_overaligned);
+static ZEND_FUNCTION(zend_test_rust_vec_overaligned_fallible);
+static ZEND_FUNCTION(zend_test_rust_string);
+static ZEND_FUNCTION(zend_test_rust_persistent);
+#endif
 static ZEND_FUNCTION(zend_test_gh18756);
 static ZEND_FUNCTION(zend_test_opcache_preloading);
 static ZEND_FUNCTION(zend_test_uri_parser);
@@ -793,6 +821,14 @@ static const zend_function_entry ext_functions[] = {
 	ZEND_FE(zend_test_is_zend_ptr, arginfo_zend_test_is_zend_ptr)
 	ZEND_FE(zend_test_log_err_debug, arginfo_zend_test_log_err_debug)
 	ZEND_FE(zend_test_compile_to_ast, arginfo_zend_test_compile_to_ast)
+#if defined(HAVE_RUST)
+	ZEND_FE(zend_test_rust_vec, arginfo_zend_test_rust_vec)
+	ZEND_FE(zend_test_rust_vec_fallible, arginfo_zend_test_rust_vec_fallible)
+	ZEND_FE(zend_test_rust_vec_overaligned, arginfo_zend_test_rust_vec_overaligned)
+	ZEND_FE(zend_test_rust_vec_overaligned_fallible, arginfo_zend_test_rust_vec_overaligned_fallible)
+	ZEND_FE(zend_test_rust_string, arginfo_zend_test_rust_string)
+	ZEND_FE(zend_test_rust_persistent, arginfo_zend_test_rust_persistent)
+#endif
 	ZEND_FE(zend_test_gh18756, arginfo_zend_test_gh18756)
 	ZEND_FE(zend_test_opcache_preloading, arginfo_zend_test_opcache_preloading)
 	ZEND_FE(zend_test_uri_parser, arginfo_zend_test_uri_parser)

@@ -857,7 +857,12 @@ PHP_ARG_ENABLE([rust],
   [no],
   [no])
 
-AS_VAR_IF([PHP_RUST], [yes], [PHP_PROG_RUST([1.85.0], [0.71.1])])
+AS_VAR_IF([PHP_RUST], [yes], [
+  PHP_PROG_RUST([1.85.0], [0.71.1])
+  AC_DEFINE([HAVE_RUST], [1],
+    [Define to 1 if the Rust version of the parts of PHP where both are available
+    is used.])
+])
 
 AC_ARG_ENABLE([zts],
   [AS_HELP_STRING([--enable-zts],

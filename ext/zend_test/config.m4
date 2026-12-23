@@ -14,4 +14,5 @@ if test "$PHP_ZEND_TEST" != "no"; then
     ]),
     [$ext_shared],,
     [-DZEND_ENABLE_STATIC_TSRMLS_CACHE=1])
+  AS_VAR_IF([PHP_RUST], [yes], [PHP_ADD_RUST_CRATE([zend_test], [$ext_shared])])
 fi

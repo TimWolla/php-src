@@ -19,16 +19,20 @@
 //! mentions the C name: `Z_LVAL_P(zv)` is `(*zv).as_long()`, `ZEND_ASSERT()` is
 //! `debug_assert!()`. Constants keep their name.
 //!
-//! This crate is `no_std` and does not link `alloc`. There is no Rust heap: The only way
-//! to allocate is `emalloc!()` and friends, thus `memory_limit` always applies.
+//! This crate is `no_std`. There is no separate Rust heap: Memory is either allocated with
+//! `emalloc!()` and friends, or by the types of the `alloc` crate, for example `Vec` and
+//! `String`, for which ZendMM is the global allocator. Thus `memory_limit` always applies. An
+//! extension needs `extern crate alloc;` to use the latter. Anything that needs to outlive the
+//! request must use the types in `persistent` instead.
 //!
 //! # `zend_bailout()`
 //!
-//! Any call into the engine might `longjmp()` across the calling Rust frames, for example
-//! when hitting the `memory_limit`. Destructors of values in these frames do not run. Only
-//! hold a value that needs `Drop` across a call into the engine if skipping the destructor
-//! is harmless. This is the case for memory allocated with `emalloc!()`: It is reclaimed by
-//! ZendMM at the end of the request, just like in C.
+//! Any call into the engine might `longjmp()` across the calling Rust frames in case of a fatal
+//! error. Destructors of values in these frames do not run. Only hold a value that needs `Drop`
+//! across a call into the engine if skipping the destructor is harmless. This is the case for
+//! memory allocated with ZendMM, including `Vec` and `String`: It is reclaimed at the end of the
+//! request, just like in C. Allocating memory itself does not `longjmp()`, see `ReserveOrThrow`
+//! for exceeding the `memory_limit`.
 #![no_std]
 #![allow(non_camel_case_types, non_snake_case, non_upper_case_globals)]
 #![allow(unsafe_op_in_unsafe_fn)]
@@ -41,7 +45,8 @@
 macro_rules! include_bindings {
 	($extension:literal) => {
 		mod bindings {
-			#![allow(clippy::all, dead_code, improper_ctypes, non_camel_case_types, non_upper_case_globals)]
+			#![allow(clippy::all, dead_code, improper_ctypes, unsafe_op_in_unsafe_fn)]
+			#![allow(non_camel_case_types, non_snake_case, non_upper_case_globals)]
 			#![allow(unknown_lints, unnecessary_transmutes)] /* Newer than rust-version. */
 			#[allow(unused_imports)]
 			use $crate::*;
@@ -49,6 +54,8 @@ macro_rules! include_bindings {
 		}
 	};
 }
+
+extern crate alloc;
 
 mod bindings {
 	#![allow(clippy::all, dead_code, improper_ctypes)]
@@ -58,6 +65,7 @@ mod bindings {
 
 mod args;
 mod panic;
+pub mod persistent;
 mod safe;
 mod zend_API;
 mod zend_alloc;
@@ -72,6 +80,7 @@ mod zend_types;
 pub use args::*;
 pub use bindings::*;
 pub use safe::*;
+pub use zend_alloc::ReserveOrThrow;
 pub use zend_API::*;
 /* Takes precedence over the static of the same name in the bindings. */
 pub use zend_globals_macros::executor_globals;

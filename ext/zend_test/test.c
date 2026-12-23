@@ -2626,6 +2626,9 @@ static PHP_GINIT_FUNCTION(zend_test)
 static PHP_GSHUTDOWN_FUNCTION(zend_test)
 {
 	zend_test_observer_gshutdown(zend_test_globals);
+#ifdef HAVE_RUST
+	zend_test_rust_gshutdown(zend_test_globals);
+#endif
 	zend_test_reset_heap(zend_test_globals);
 }
 
@@ -2823,6 +2826,40 @@ static PHP_FUNCTION(zend_test_compile_to_ast)
 
 	RETVAL_STR(result);
 }
+
+#ifdef HAVE_RUST
+/* The functions declared by test_arginfo.h are static, thus they cannot be defined in Rust
+ * themselves. */
+static PHP_FUNCTION(zend_test_rust_vec)
+{
+	zend_test_rust_vec(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+}
+
+static PHP_FUNCTION(zend_test_rust_vec_fallible)
+{
+	zend_test_rust_vec_fallible(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+}
+
+static PHP_FUNCTION(zend_test_rust_vec_overaligned)
+{
+	zend_test_rust_vec_overaligned(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+}
+
+static PHP_FUNCTION(zend_test_rust_vec_overaligned_fallible)
+{
+	zend_test_rust_vec_overaligned_fallible(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+}
+
+static PHP_FUNCTION(zend_test_rust_string)
+{
+	zend_test_rust_string(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+}
+
+static PHP_FUNCTION(zend_test_rust_persistent)
+{
+	zend_test_rust_persistent(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+}
+#endif
 
 static PHP_FUNCTION(zend_test_gh18756)
 {

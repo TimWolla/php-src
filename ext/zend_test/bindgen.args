@@ -1,0 +1,3 @@
+--blocklist-file .*/(Zend|TSRM|main|main/streams)/[^/]*
+--allowlist-type zend_zend_test_globals
+--allowlist-var zend_test_globals(_id)?
