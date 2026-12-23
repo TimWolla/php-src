@@ -39,6 +39,12 @@ impl<'a> Args<'a> {
 		Self(execute_data, PhantomData)
 	}
 
+	/// The call that the arguments belong to is running in the current thread.
+	#[inline]
+	pub fn php(&self) -> Php<'a> {
+		unsafe { Php::assume() }
+	}
+
 	/// ZEND_NUM_ARGS()
 	#[inline]
 	pub fn len(&self) -> u32 {
@@ -50,7 +56,7 @@ impl<'a> Args<'a> {
 	pub fn none(self) -> ZResult<()> {
 		if self.len() != 0 {
 			unsafe { zend_wrong_parameters_none_error() };
-			return Err(Thrown::new());
+			return Err(Thrown::new(self.php()));
 		}
 		Ok(())
 	}
@@ -61,7 +67,7 @@ impl<'a> Args<'a> {
 		let (min, max, passed) = (*count.start(), *count.end(), self.len());
 		if passed < min || passed > max {
 			unsafe { zend_wrong_parameters_count_error(min, max) };
-			return Err(Thrown::new());
+			return Err(Thrown::new(self.php()));
 		}
 		Ok(ArgsParser { args: self, min, max, passed, i: 0 })
 	}
@@ -100,13 +106,13 @@ impl<'a> ArgsParser<'a> {
 
 		match T::from_arg(Arg { zv, num: self.i, frame: PhantomData }) {
 			Some(value) => Ok(value),
-			None => Err(wrong_parameter_error(self.i, zv, T::expected(), T::NULLABLE)),
+			None => Err(wrong_parameter_error(self.args.php(), self.i, zv, T::expected(), T::NULLABLE)),
 		}
 	}
 }
 
 #[cold]
-fn wrong_parameter_error(num: u32, zv: *mut zval, expected: Expected, nullable: bool) -> Thrown {
+fn wrong_parameter_error(php: Php, num: u32, zv: *mut zval, expected: Expected, nullable: bool) -> Thrown {
 	let mut class_name = null_mut();
 	let (expected_type, expected_type_or_null) = match expected {
 		Expected::Long => (Z_EXPECTED_LONG, Z_EXPECTED_LONG_OR_NULL),
@@ -122,7 +128,7 @@ fn wrong_parameter_error(num: u32, zv: *mut zval, expected: Expected, nullable: 
 	let expected_type = if nullable { expected_type_or_null } else { expected_type };
 
 	unsafe { zend_wrong_parameter_error(num, class_name, expected_type, zv) };
-	Thrown::new()
+	Thrown::new(php)
 }
 
 /// What to mention in the TypeError.

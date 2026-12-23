@@ -68,7 +68,7 @@ fn seed128(s: &mut PcgOneseq128XslRr64, seed: u128) {
 unsafe impl Algo for PcgOneseq128XslRr64 {
 	const ALGO: &'static php_random_algo = &php_random_algo_pcgoneseq128xslrr64;
 
-	fn generate(&mut self) -> php_random_result {
+	fn generate(&mut self, _php: Php) -> php_random_result {
 		let state = step(self.state.to_u128());
 		self.state = php_random_uint128_t::from_u128(state);
 
@@ -83,11 +83,11 @@ unsafe impl Algo for PcgOneseq128XslRr64 {
 }
 
 impl SerializableAlgo for PcgOneseq128XslRr64 {
-	fn serialize(&self, data: &mut ZArrMut) {
+	fn serialize(&self, php: Php, data: &mut ZArrMut) {
 		let state = self.state.to_u128();
 
-		data.push(bin2hex_le(&((state >> 64) as u64)));
-		data.push(bin2hex_le(&(state as u64)));
+		data.push(bin2hex_le(php, &((state >> 64) as u64)));
+		data.push(bin2hex_le(php, &(state as u64)));
 	}
 
 	fn unserialize(&mut self, data: ZArr) -> Option<()> {
@@ -132,16 +132,16 @@ fn advance(state: &mut PcgOneseq128XslRr64, mut advance: u64) {
 
 /* {{{ Random\Engine\PcgOneseq128XslRr64::__construct */
 php_method! {
-	fn zim_Random_Engine_PcgOneseq128XslRr64___construct(this: EngineThis<PcgOneseq128XslRr64>, args: Args) -> () {
+	fn zim_Random_Engine_PcgOneseq128XslRr64___construct(this: EngineThis<PcgOneseq128XslRr64>, php: Php, args: Args) -> () {
 		let mut args = args.parse(0..=1)?;
 		let seed: Option<StrOrLong> = args.optional(None)?;
 
 		let seed = match seed {
-			None => csprng::seed()?,
+			None => csprng::seed(php)?,
 			/* char (byte: 8 bit) * 16 = 128 bits */
 			Some(StrOrLong::Str(seed)) => seed_from_le_bytes(seed.as_bytes())
 				.map(from_halves)
-				.ok_or_else(|| argument_value_error(1, c"must be a 16 byte (128 bit) string"))?,
+				.ok_or_else(|| argument_value_error(php, 1, c"must be a 16 byte (128 bit) string"))?,
 			Some(StrOrLong::Long(seed)) => seed as u64 as u128,
 		};
 
@@ -154,12 +154,12 @@ php_method! {
 
 /* {{{ Random\Engine\PcgOneseq128XslRr64::jump() */
 php_method! {
-	fn zim_Random_Engine_PcgOneseq128XslRr64_jump(this: EngineThis<PcgOneseq128XslRr64>, args: Args) -> () {
+	fn zim_Random_Engine_PcgOneseq128XslRr64_jump(this: EngineThis<PcgOneseq128XslRr64>, php: Php, args: Args) -> () {
 		let mut args = args.parse(1..=1)?;
 		let advance: zend_long = args.required()?;
 
 		if advance < 0 {
-			return Err(argument_value_error(1, c"must be greater than or equal to 0"));
+			return Err(argument_value_error(php, 1, c"must be greater than or equal to 0"));
 		}
 
 		self::advance(this.state(), advance as u64);

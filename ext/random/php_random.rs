@@ -65,19 +65,23 @@ pub fn globals() -> *mut zend_random_globals {
 /// just like in C: A userland engine might call back into the same Randomizer, thus this
 /// must not contain a mutable reference to the state.
 #[derive(Clone, Copy)]
-pub struct Engine<'a>(php_random_algo_with_state, PhantomData<&'a c_void>);
+pub struct Engine<'a>(php_random_algo_with_state, Php<'a>);
 
-impl Engine<'_> {
+impl<'a> Engine<'a> {
 	/// # Safety
-	/// `engine.state` must be a valid state for `engine.algo` during '_.
-	pub unsafe fn from_raw(engine: php_random_algo_with_state) -> Self {
-		Self(engine, PhantomData)
+	/// `engine.state` must be a valid state for `engine.algo` during 'a.
+	pub unsafe fn from_raw(php: Php<'a>, engine: php_random_algo_with_state) -> Self {
+		Self(engine, php)
+	}
+
+	pub fn php(self) -> Php<'a> {
+		self.1
 	}
 
 	/// `engine.algo->generate(engine.state)`, including the check for EG(exception).
 	pub fn generate(self) -> ZResult<php_random_result> {
 		let result = unsafe { ((*self.0.algo).generate.unwrap_unchecked())(self.0.state) };
-		check_exception()?;
+		check_exception(self.php())?;
 		Ok(result)
 	}
 
@@ -108,7 +112,7 @@ impl Engine<'_> {
 	/// `engine.algo->range(engine.state, min, max)`, including the check for EG(exception).
 	pub fn range(self, min: zend_long, max: zend_long) -> ZResult<zend_long> {
 		let result = unsafe { ((*self.0.algo).range.unwrap_unchecked())(self.0.state, min, max) };
-		check_exception()?;
+		check_exception(self.php())?;
 		Ok(result)
 	}
 
@@ -117,11 +121,11 @@ impl Engine<'_> {
 	}
 
 	/// `engine.algo->serialize(engine.state, data)`
-	pub fn serialize(self) -> ZResult<ZArray> {
-		let data = ZArray::new();
+	pub fn serialize<'php>(self, php: Php<'php>) -> ZResult<ZArray<'php>> {
+		let data = ZArray::new(php);
 		let success = unsafe { (*self.0.algo).serialize.is_some_and(|serialize| serialize(self.0.state, data.as_ptr())) };
 		if !success {
-			return Err(throw_exception(ClassEntry::Exception(), c"Engine serialize failed", 0));
+			return Err(throw_exception(php, ClassEntry::Exception(), c"Engine serialize failed", 0));
 		}
 		Ok(data)
 	}
@@ -143,12 +147,12 @@ impl Engine<'_> {
 
 		let state = self.0.state;
 		let mode = unsafe { (*state.cast::<Mt19937>()).mode };
-		(mode != MT_RAND_MT19937).then_some(Self(php_random_algo_with_state { algo: Mt19937::ALGO, state }, PhantomData))
+		(mode != MT_RAND_MT19937).then_some(Self(php_random_algo_with_state { algo: Mt19937::ALGO, state }, self.php()))
 	}
 
 	/// php_array_data_shuffle()
 	pub fn shuffle_array(self, array: &mut ZArray) -> ZResult<()> {
-		if unsafe { php_array_data_shuffle(self.0, array.as_mut_ptr()) } { Ok(()) } else { Err(Thrown::new()) }
+		if unsafe { php_array_data_shuffle(self.0, array.as_mut_ptr()) } { Ok(()) } else { Err(Thrown::new(self.php())) }
 	}
 
 	/// php_binary_string_shuffle()
@@ -156,17 +160,17 @@ impl Engine<'_> {
 		if unsafe { php_binary_string_shuffle(self.0, bytes.as_mut_ptr().cast(), bytes.len() as zend_long) } {
 			Ok(())
 		} else {
-			Err(Thrown::new())
+			Err(Thrown::new(self.php()))
 		}
 	}
 
 	/// php_array_pick_keys()
-	pub fn pick_array_keys(self, input: ZArr, num_req: zend_long) -> ZResult<ZVal> {
+	pub fn pick_array_keys<'php>(self, php: Php<'php>, input: ZArr, num_req: zend_long) -> ZResult<ZVal<'php>> {
 		let mut retval = ZVal::null();
 		if unsafe { php_array_pick_keys(self.0, input.as_zval().as_mut_ptr(), num_req, retval.as_mut_ptr(), false) } {
 			Ok(retval)
 		} else {
-			Err(Thrown::new())
+			Err(Thrown::new(php))
 		}
 	}
 }
@@ -180,14 +184,14 @@ impl Engine<'_> {
 pub unsafe trait Algo: Sized + 'static {
 	const ALGO: &'static php_random_algo;
 
-	fn generate(&mut self) -> php_random_result;
+	fn generate(&mut self, php: Php) -> php_random_result;
 	fn range(engine: Engine, min: zend_long, max: zend_long) -> zend_long {
 		range(engine, min, max)
 	}
 }
 
 pub trait SerializableAlgo: Algo {
-	fn serialize(&self, data: &mut ZArrMut);
+	fn serialize(&self, php: Php, data: &mut ZArrMut);
 
 	/// None if the data is invalid. Just like in C the state might be modified nevertheless.
 	fn unserialize(&mut self, data: ZArr) -> Option<()>;
@@ -200,14 +204,15 @@ unsafe fn state_mut<'a, T: Algo>(state: *mut c_void) -> &'a mut T {
 	unsafe { if size_of::<T>() == 0 { NonNull::dangling().as_mut() } else { &mut *state.cast() } }
 }
 
-/// Generates the C functions of a `php_random_algo`.
+/// Generates the C functions of a `php_random_algo`. They are only called while using an engine, i.e.
+/// within a call.
 pub const fn php_random_algo_for<T: Algo>() -> php_random_algo {
 	unsafe extern "C" fn generate<T: Algo>(state: *mut c_void) -> php_random_result {
-		unsafe { state_mut::<T>(state) }.generate()
+		unsafe { state_mut::<T>(state).generate(Php::assume()) }
 	}
 
 	unsafe extern "C" fn range<T: Algo>(state: *mut c_void, min: zend_long, max: zend_long) -> zend_long {
-		T::range(unsafe { Engine::from_raw(php_random_algo_with_state { algo: T::ALGO, state }) }, min, max)
+		T::range(unsafe { Engine::from_raw(Php::assume(), php_random_algo_with_state { algo: T::ALGO, state }) }, min, max)
 	}
 
 	php_random_algo {
@@ -221,7 +226,7 @@ pub const fn php_random_algo_for<T: Algo>() -> php_random_algo {
 
 pub const fn php_random_algo_serializable_for<T: SerializableAlgo>() -> php_random_algo {
 	unsafe extern "C" fn serialize<T: SerializableAlgo>(state: *mut c_void, data: *mut HashTable) -> bool {
-		unsafe { state_mut::<T>(state).serialize(&mut ZArrMut::from_ptr(data)) };
+		unsafe { state_mut::<T>(state).serialize(Php::assume(), &mut ZArrMut::from_ptr(data)) };
 		true
 	}
 
@@ -257,7 +262,7 @@ impl<'a, T: Algo> EngineThis<'a, T> {
 	}
 }
 
-/// $this in the methods that are shared by the native engines.
+/// $this in the methods that are shared by the native engines. It only exists within a call.
 pub struct AnyEngineThis(*mut php_random_engine);
 
 impl FromThis for AnyEngineThis {
@@ -268,7 +273,7 @@ impl FromThis for AnyEngineThis {
 
 impl AnyEngineThis {
 	pub fn engine(&self) -> Engine<'_> {
-		unsafe { Engine::from_raw((*self.0).engine) }
+		unsafe { Engine::from_raw(Php::assume(), (*self.0).engine) }
 	}
 
 	pub fn std(&self) -> ZObj<'_> {
@@ -276,13 +281,13 @@ impl AnyEngineThis {
 	}
 
 	#[cold]
-	pub fn throw_invalid_serialization_data(&self) -> Thrown {
+	pub fn throw_invalid_serialization_data(&self, php: Php) -> Thrown {
 		unsafe { zend_throw_exception_ex(null_mut(), 0, c"Invalid serialization data for %pS object".as_ptr(), (*(*self.0).std.ce).name) };
-		Thrown::new()
+		Thrown::new(php)
 	}
 }
 
-/// $this in the methods of Random\Randomizer.
+/// $this in the methods of Random\Randomizer. It only exists within a call.
 pub struct Randomizer(*mut php_random_randomizer);
 
 impl FromThis for Randomizer {
@@ -316,7 +321,7 @@ impl Randomizer {
 			if engine.algo.is_null() {
 				engine.algo = &raw const uninitialized;
 			}
-			Engine::from_raw(engine)
+			Engine::from_raw(Php::assume(), engine)
 		}
 	}
 
@@ -386,8 +391,8 @@ impl FromArg<'_> for IntervalBoundary {
 }
 
 /// php_random_bin2hex_le()
-pub fn bin2hex_le<T: Pod>(value: &T) -> ZString {
-	bin2hex(value.as_bytes())
+pub fn bin2hex_le<'php, T: Pod>(php: Php<'php>, value: &T) -> ZString<'php> {
+	bin2hex(php, value.as_bytes())
 }
 
 /// php_random_hex2bin_le(), None if the length or any of the digits is invalid. `value` might be

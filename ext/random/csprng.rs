@@ -85,8 +85,8 @@ impl CsprngError {
 	}
 
 	#[cold]
-	pub fn throw(self) -> Thrown {
-		self.with_message(|message| throw_exception(RandomException(), message, 0))
+	pub fn throw(self, php: Php) -> Thrown {
+		self.with_message(|message| throw_exception(php, RandomException(), message, 0))
 	}
 }
 
@@ -171,10 +171,10 @@ pub fn value<T: Pod>() -> Result<T, CsprngError> {
 }
 
 /// A random seed for an engine.
-pub fn seed<T: Pod>() -> ZResult<T> {
+pub fn seed<T: Pod>(php: Php) -> ZResult<T> {
 	value()
-		.map_err(CsprngError::throw)
-		.map_err(|_| throw_exception(RandomException(), c"Failed to generate a random seed", 0))
+		.map_err(|error| error.throw(php))
+		.map_err(|_| throw_exception(php, RandomException(), c"Failed to generate a random seed", 0))
 }
 
 /// php_random_int()
@@ -241,12 +241,15 @@ pub unsafe extern "C" fn php_random_bytes_ex(
 }
 
 /// Turns the error into an exception if this is requested.
-fn into_zend_result(result: Result<(), CsprngError>, should_throw: bool) -> zend_result {
+///
+/// # Safety
+/// `should_throw` must be set only within a call from the engine, see Php::assume().
+unsafe fn into_zend_result(result: Result<(), CsprngError>, should_throw: bool) -> zend_result {
 	match result {
 		Ok(()) => SUCCESS,
 		Err(error) => {
 			if should_throw {
-				let _ = error.throw();
+				let _ = error.throw(unsafe { Php::assume() });
 			}
 			FAILURE
 		}
@@ -255,7 +258,7 @@ fn into_zend_result(result: Result<(), CsprngError>, should_throw: bool) -> zend
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn php_random_bytes(bytes: *mut c_void, size: usize, should_throw: bool) -> zend_result {
-	into_zend_result(fill(unsafe { bytes_from_raw_mut(bytes, size) }), should_throw)
+	unsafe { into_zend_result(fill(bytes_from_raw_mut(bytes, size)), should_throw) }
 }
 
 #[unsafe(no_mangle)]
@@ -265,7 +268,7 @@ pub unsafe extern "C" fn php_random_int(
 	result: *mut zend_long,
 	should_throw: bool,
 ) -> zend_result {
-	into_zend_result(int(min, max).map(|value| unsafe { *result = value }), should_throw)
+	unsafe { into_zend_result(int(min, max).map(|value| *result = value), should_throw) }
 }
 
 #[unsafe(no_mangle)]

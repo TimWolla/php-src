@@ -24,6 +24,31 @@ use core::marker::PhantomData;
 use core::mem::{ManuallyDrop, MaybeUninit};
 use core::ptr::NonNull;
 
+/// Proof of running within a call from the engine, i.e. in a thread of PHP and during a request.
+/// Everything that accesses the state of the engine without having a value that belongs to it
+/// already requires one: creating a string, throwing an exception, … It does not exist at
+/// runtime.
+///
+/// It cannot be sent to another thread, because raw pointers cannot be. `'php` is the duration of
+/// the call. It is part of every value that is created, thus neither the token nor any of the
+/// values can be stored in a static or a thread-local, where it would outlive the request.
+///
+/// php_function!() and php_method!() provide it as an optional parameter.
+#[derive(Clone, Copy)]
+pub struct Php<'php>(PhantomData<(&'php (), *mut ())>);
+
+impl Php<'_> {
+	/// For functions that are called by C.
+	///
+	/// # Safety
+	/// The current thread must be one of PHP and must execute a request, or the startup or shutdown
+	/// of a module, during '_.
+	#[inline]
+	pub unsafe fn assume() -> Self {
+		Self(PhantomData)
+	}
+}
+
 /// Proof that EG(exception) is set, the equivalent of RETURN_THROWS().
 #[must_use]
 pub struct Thrown(());
@@ -33,58 +58,58 @@ pub type ZResult<T> = Result<T, Thrown>;
 impl Thrown {
 	/// For functions that report failure by means of their return value.
 	#[inline]
-	pub fn new() -> Self {
-		debug_assert!(has_exception());
+	pub fn new(php: Php) -> Self {
+		debug_assert!(has_exception(php));
 		Self(())
 	}
 }
 
 #[inline]
-fn has_exception() -> bool {
+fn has_exception(_php: Php) -> bool {
 	unsafe { !(*executor_globals()).exception.is_null() }
 }
 
 /// `if (EG(exception)) { RETURN_THROWS(); }`
 #[inline]
-pub fn check_exception() -> ZResult<()> {
-	if has_exception() { Err(Thrown::new()) } else { Ok(()) }
+pub fn check_exception(php: Php) -> ZResult<()> {
+	if has_exception(php) { Err(Thrown::new(php)) } else { Ok(()) }
 }
 
 #[cold]
-pub fn argument_value_error(arg_num: u32, message: &CStr) -> Thrown {
+pub fn argument_value_error(php: Php, arg_num: u32, message: &CStr) -> Thrown {
 	unsafe { zend_argument_value_error(arg_num, c"%s".as_ptr(), message.as_ptr()) };
-	Thrown::new()
+	Thrown::new(php)
 }
 
 #[cold]
-pub fn throw_exception(ce: ClassEntry, message: &CStr, code: zend_long) -> Thrown {
+pub fn throw_exception(php: Php, ce: ClassEntry, message: &CStr, code: zend_long) -> Thrown {
 	unsafe { zend_throw_exception(ce.0, message.as_ptr(), code) };
-	Thrown::new()
+	Thrown::new(php)
 }
 
 #[cold]
-pub fn throw_error(ce: ClassEntry, message: &CStr) -> Thrown {
+pub fn throw_error(php: Php, ce: ClassEntry, message: &CStr) -> Thrown {
 	unsafe { zend_throw_error(ce.0, c"%s".as_ptr(), message.as_ptr()) };
-	Thrown::new()
+	Thrown::new(php)
 }
 
 #[cold]
-pub fn value_error(message: &CStr) -> Thrown {
+pub fn value_error(php: Php, message: &CStr) -> Thrown {
 	unsafe { zend_value_error(c"%s".as_ptr(), message.as_ptr()) };
-	Thrown::new()
+	Thrown::new(php)
 }
 
 #[cold]
-pub fn argument_must_not_be_empty_error(arg_num: u32) -> Thrown {
+pub fn argument_must_not_be_empty_error(php: Php, arg_num: u32) -> Thrown {
 	unsafe { zend_argument_must_not_be_empty_error(arg_num) };
-	Thrown::new()
+	Thrown::new(php)
 }
 
 /// zend_error(E_DEPRECATED). This might call a userland error handler, which is able to
 /// call back into the current object and might throw. Just like in C it is not checked for
 /// an exception.
 #[cold]
-pub fn deprecated(message: &CStr) {
+pub fn deprecated(_php: Php, message: &CStr) {
 	unsafe { zend_error(E_DEPRECATED as c_int, c"%s".as_ptr(), message.as_ptr()) };
 }
 
@@ -143,17 +168,24 @@ impl ClassEntry {
 }
 
 /// An owned value, it is released when dropped.
-pub struct ZVal(zval);
+pub struct ZVal<'php>(zval, PhantomData<Php<'php>>);
 
-impl ZVal {
+impl<'php> ZVal<'php> {
+	/// # Safety
+	/// `zv` must be valid. The reference is taken over.
+	#[inline]
+	pub unsafe fn from_raw(zv: zval) -> Self {
+		Self(zv, PhantomData)
+	}
+
 	#[inline]
 	pub fn null() -> Self {
-		Self(zval::null())
+		Self(zval::null(), PhantomData)
 	}
 
 	#[inline]
 	pub fn empty_array() -> Self {
-		Self(zval::empty_array())
+		Self(zval::empty_array(), PhantomData)
 	}
 
 	#[inline]
@@ -178,30 +210,30 @@ impl ZVal {
 	}
 }
 
-impl Drop for ZVal {
+impl Drop for ZVal<'_> {
 	#[inline]
 	fn drop(&mut self) {
 		unsafe { zval_ptr_dtor(&mut self.0) }
 	}
 }
 
-impl From<zend_long> for ZVal {
+impl From<zend_long> for ZVal<'_> {
 	#[inline]
 	fn from(l: zend_long) -> Self {
-		Self(zval::long(l))
+		Self(zval::long(l), PhantomData)
 	}
 }
 
-impl From<ZString> for ZVal {
+impl<'php> From<ZString<'php>> for ZVal<'php> {
 	#[inline]
-	fn from(s: ZString) -> Self {
-		Self(unsafe { zval::string(s.into_raw()) })
+	fn from(s: ZString<'php>) -> Self {
+		Self(unsafe { zval::string(s.into_raw()) }, PhantomData)
 	}
 }
 
-impl From<ZArray> for ZVal {
+impl<'php> From<ZArray<'php>> for ZVal<'php> {
 	#[inline]
-	fn from(a: ZArray) -> Self {
+	fn from(a: ZArray<'php>) -> Self {
 		a.0
 	}
 }
@@ -228,7 +260,7 @@ impl<'a> ZStr<'a> {
 
 	/// Another reference to the same string, the equivalent of ZVAL_STR_COPY().
 	#[inline]
-	pub fn to_owned(self) -> ZString {
+	pub fn to_owned<'php>(self, _php: Php<'php>) -> ZString<'php> {
 		unsafe { ZString::from_raw(zend_string_copy(self.0.as_ptr())) }
 	}
 
@@ -239,14 +271,20 @@ impl<'a> ZStr<'a> {
 }
 
 /// An owned reference to a string, it is released when dropped.
-pub struct ZString(NonNull<zend_string>);
+pub struct ZString<'php>(NonNull<zend_string>, PhantomData<Php<'php>>);
 
-impl ZString {
+impl<'php> ZString<'php> {
+	/// zend_string_init()
+	#[inline]
+	pub fn from_bytes(php: Php<'php>, bytes: &[u8]) -> Self {
+		ZStringBuilder::from_bytes(php, bytes).finish()
+	}
+
 	/// # Safety
 	/// `s` must be a valid, non-persistent string. The reference is taken over.
 	#[inline]
 	pub unsafe fn from_raw(s: *mut zend_string) -> Self {
-		Self(unsafe { NonNull::new_unchecked(s) })
+		Self(unsafe { NonNull::new_unchecked(s) }, PhantomData)
 	}
 
 	#[inline]
@@ -255,7 +293,7 @@ impl ZString {
 	}
 }
 
-impl Drop for ZString {
+impl Drop for ZString<'_> {
 	fn drop(&mut self) {
 		unsafe { zend_string_release_ex(self.0.as_ptr(), false) }
 	}
@@ -263,20 +301,22 @@ impl Drop for ZString {
 
 /// zend_string_alloc() followed by filling the string from the start to the end. The
 /// length is always checked and the string is freed if it is not finished.
-pub struct ZStringBuilder {
+pub struct ZStringBuilder<'php> {
 	s: NonNull<zend_string>,
 	len: usize,
 	capacity: usize,
+	php: PhantomData<Php<'php>>,
 }
 
-impl ZStringBuilder {
+impl<'php> ZStringBuilder<'php> {
 	#[inline]
-	pub fn new(capacity: usize) -> Self {
+	pub fn new(_php: Php<'php>, capacity: usize) -> Self {
 		assert!(capacity <= zend_long::MAX as usize);
 		Self {
 			s: unsafe { NonNull::new_unchecked(zend_string_alloc(capacity, false)) },
 			len: 0,
 			capacity,
+			php: PhantomData,
 		}
 	}
 
@@ -287,8 +327,8 @@ impl ZStringBuilder {
 
 	/// zend_string_init(), but the content can still be modified.
 	#[inline]
-	pub fn from_bytes(bytes: &[u8]) -> Self {
-		let mut builder = Self::new(bytes.len());
+	pub fn from_bytes(php: Php<'php>, bytes: &[u8]) -> Self {
+		let mut builder = Self::new(php, bytes.len());
 		unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), zend_string::val(builder.s.as_ptr()).cast(), bytes.len()) };
 		builder.len = bytes.len();
 		builder
@@ -320,7 +360,7 @@ impl ZStringBuilder {
 
 	/// The string must have been filled entirely.
 	#[inline]
-	pub fn finish(self) -> ZString {
+	pub fn finish(self) -> ZString<'php> {
 		assert!(self.remaining() == 0);
 		let this = ManuallyDrop::new(self);
 		unsafe {
@@ -330,7 +370,7 @@ impl ZStringBuilder {
 	}
 }
 
-impl Drop for ZStringBuilder {
+impl Drop for ZStringBuilder<'_> {
 	fn drop(&mut self) {
 		unsafe { zend_string_efree(self.s.as_ptr()) }
 	}
@@ -383,13 +423,13 @@ impl<'a> ZArr<'a> {
 
 	/// A borrowed zval for C functions that only read from it. It must not be released.
 	#[inline]
-	pub fn as_zval(self) -> ManuallyDrop<ZVal> {
-		ManuallyDrop::new(ZVal(zval::array(self.0.as_ptr())))
+	pub fn as_zval(self) -> ManuallyDrop<ZVal<'a>> {
+		ManuallyDrop::new(ZVal(zval::array(self.0.as_ptr()), PhantomData))
 	}
 
 	/// zend_array_dup()
 	#[inline]
-	pub fn dup(self) -> ZArray {
+	pub fn dup<'php>(self, _php: Php<'php>) -> ZArray<'php> {
 		unsafe { ZArray::from_raw(zend_array_dup(self.0.as_ptr())) }
 	}
 }
@@ -407,33 +447,33 @@ impl ZArrMut<'_> {
 
 	/// zend_hash_next_index_insert()
 	#[inline]
-	pub fn push(&mut self, value: impl Into<ZVal>) {
+	pub fn push<'v>(&mut self, value: impl Into<ZVal<'v>>) {
 		let mut zv = value.into().into_raw();
 		unsafe { zend_hash_next_index_insert(self.0.as_ptr(), &mut zv) };
 	}
 
 	/// zend_hash_str_add(), the key must not exist yet.
 	#[inline]
-	pub fn add(&mut self, key: &CStr, value: impl Into<ZVal>) {
+	pub fn add<'v>(&mut self, key: &CStr, value: impl Into<ZVal<'v>>) {
 		let mut zv = value.into().into_raw();
 		unsafe { zend_hash_str_add(self.0.as_ptr(), key.as_ptr(), key.count_bytes(), &mut zv) };
 	}
 }
 
 /// An owned array with a reference count of 1, it is released when dropped.
-pub struct ZArray(ZVal);
+pub struct ZArray<'php>(ZVal<'php>);
 
-impl ZArray {
+impl<'php> ZArray<'php> {
 	/// # Safety
 	/// `ht` must be a valid array with a reference count of 1. The reference is taken over.
 	#[inline]
 	pub unsafe fn from_raw(ht: *mut HashTable) -> Self {
-		Self(ZVal(zval::array(ht)))
+		Self(ZVal(zval::array(ht), PhantomData))
 	}
 
 	/// array_init()
 	#[inline]
-	pub fn new() -> Self {
+	pub fn new(_php: Php<'php>) -> Self {
 		unsafe { Self::from_raw(_zend_new_array_0()) }
 	}
 
@@ -458,6 +498,12 @@ impl ZArray {
 pub struct ZObj<'a>(NonNull<zend_object>, PhantomData<&'a zend_object>);
 
 impl<'a> ZObj<'a> {
+	/// The object belongs to the current thread and there is no way to send it to another one.
+	#[inline]
+	fn php(self) -> Php<'a> {
+		unsafe { Php::assume() }
+	}
+
 	/// # Safety
 	/// `object` must be a valid object that is not freed during 'a.
 	#[inline]
@@ -471,31 +517,31 @@ impl<'a> ZObj<'a> {
 	}
 
 	#[inline]
-	pub fn to_owned(self) -> ZObject {
+	pub fn to_owned<'php>(self, _php: Php<'php>) -> ZObject<'php> {
 		unsafe { (*self.as_ptr()).gc.add_ref() };
-		ZObject(self.0)
+		ZObject(self.0, PhantomData)
 	}
 
 	/// A copy of zend_std_get_properties()
 	#[inline]
-	pub fn dup_properties(self) -> ZArray {
-		unsafe { ZArr::from_ptr(zend_std_get_properties(self.as_ptr())).dup() }
+	pub fn dup_properties<'php>(self, php: Php<'php>) -> ZArray<'php> {
+		unsafe { ZArr::from_ptr(zend_std_get_properties(self.as_ptr())).dup(php) }
 	}
 
 	/// object_properties_load()
 	#[inline]
 	pub fn load_properties(self, properties: ZArr) -> ZResult<()> {
 		unsafe { object_properties_load(self.as_ptr(), properties.0.as_ptr()) };
-		check_exception()
+		check_exception(self.php())
 	}
 
 	/// zend_read_property(), None if the property is not initialized or not an object.
 	#[inline]
-	pub fn read_property_object(self, scope: ClassEntry, name: &CStr) -> Option<ZObject> {
+	pub fn read_property_object<'php>(self, php: Php<'php>, scope: ClassEntry, name: &CStr) -> Option<ZObject<'php>> {
 		let mut rv = zval::undef();
 		unsafe {
 			let zv = zend_read_property(scope.0, self.as_ptr(), name.as_ptr(), name.count_bytes(), /* silent */ true, &mut rv);
-			(*zv).as_object().map(|object| ZObj::from_ptr(object).to_owned())
+			(*zv).as_object().map(|object| ZObj::from_ptr(object).to_owned(php))
 		}
 	}
 
@@ -505,22 +551,22 @@ impl<'a> ZObj<'a> {
 		let mut zv = zval::object(value.as_ptr());
 		/* Adds a reference on its own. */
 		unsafe { zend_update_property(scope.0, self.as_ptr(), name.as_ptr(), name.count_bytes(), &mut zv) };
-		check_exception()
+		check_exception(self.php())
 	}
 }
 
 /// An owned reference to an object, it is released when dropped.
-pub struct ZObject(NonNull<zend_object>);
+pub struct ZObject<'php>(NonNull<zend_object>, PhantomData<Php<'php>>);
 
-impl ZObject {
+impl<'php> ZObject<'php> {
 	/// object_init_ex()
 	#[inline]
-	pub fn new(ce: ClassEntry) -> ZResult<Self> {
+	pub fn new(php: Php<'php>, ce: ClassEntry) -> ZResult<Self> {
 		let mut zv = zval::undef();
 		if unsafe { object_init_ex(&mut zv, ce.0) } == FAILURE {
-			return Err(Thrown::new());
+			return Err(Thrown::new(php));
 		}
-		Ok(Self(unsafe { NonNull::new_unchecked(zv.value.obj) }))
+		Ok(Self(unsafe { NonNull::new_unchecked(zv.value.obj) }, PhantomData))
 	}
 
 	#[inline]
@@ -529,7 +575,7 @@ impl ZObject {
 	}
 }
 
-impl Drop for ZObject {
+impl Drop for ZObject<'_> {
 	#[inline]
 	fn drop(&mut self) {
 		unsafe { zend_object_release(self.0.as_ptr()) }
@@ -553,10 +599,10 @@ impl ZMethod<'_> {
 	/// # Safety
 	/// `object` must be an instance of the class that the method belongs to.
 	#[inline]
-	pub unsafe fn call(self, object: ZObj) -> ZResult<ZVal> {
-		let mut retval = ZVal(zval::undef());
+	pub unsafe fn call<'php>(self, php: Php<'php>, object: ZObj) -> ZResult<ZVal<'php>> {
+		let mut retval = ZVal(zval::undef(), PhantomData);
 		unsafe { zend_call_known_instance_method_with_0_params(self.0.as_ptr(), object.as_ptr(), &mut retval.0) };
-		check_exception()?;
+		check_exception(php)?;
 		Ok(retval)
 	}
 }
@@ -602,21 +648,21 @@ impl IntoReturnValue for f64 {
 	}
 }
 
-impl IntoReturnValue for ZString {
+impl IntoReturnValue for ZString<'_> {
 	#[inline]
 	unsafe fn write(self, return_value: *mut zval) {
 		unsafe { (*return_value).set(zval::string(self.into_raw())) }
 	}
 }
 
-impl IntoReturnValue for ZVal {
+impl IntoReturnValue for ZVal<'_> {
 	#[inline]
 	unsafe fn write(self, return_value: *mut zval) {
 		unsafe { (*return_value).set(self.into_raw()) }
 	}
 }
 
-impl IntoReturnValue for ZArray {
+impl IntoReturnValue for ZArray<'_> {
 	#[inline]
 	unsafe fn write(self, return_value: *mut zval) {
 		unsafe { self.0.write(return_value) }
@@ -658,8 +704,19 @@ pub unsafe fn call_method<'a, T: FromThis, R: IntoReturnValue>(
 
 /// PHP_METHOD(): Defines a method with a body that is safe Rust. The arginfo guarantees that the method
 /// is registered with the class in its name, `$this_type` needs to match that class.
+///
+/// The parameter `php: Php` is optional. The result may only borrow from `Args`, thus
+/// `$this_type` must not have a lifetime if the result does.
 #[macro_export]
 macro_rules! php_method {
+	(fn $name:ident($this:ident: $this_type:ty, $php:ident: Php, $args:ident: Args) -> $result:ty $body:block) => {
+		$crate::php_method! {
+			fn $name($this: $this_type, $args: Args) -> $result {
+				let $php = $args.php();
+				$body
+			}
+		}
+	};
 	(fn $name:ident($this:ident: $this_type:ty, $args:ident: Args) -> $result:ty $body:block) => {
 		#[unsafe(no_mangle)]
 		pub unsafe extern "C" fn $name(
@@ -675,8 +732,19 @@ macro_rules! php_method {
 }
 
 /// PHP_FUNCTION(): Defines a function with a body that is safe Rust.
+///
+/// The parameter `php: Php` is optional.
 #[macro_export]
 macro_rules! php_function {
+	($(#[$attribute:meta])* fn $name:ident($php:ident: Php, $args:ident: Args) -> $result:ty $body:block) => {
+		$crate::php_function! {
+			$(#[$attribute])*
+			fn $name($args: Args) -> $result {
+				let $php = $args.php();
+				$body
+			}
+		}
+	};
 	($(#[$attribute:meta])* fn $name:ident($args:ident: Args) -> $result:ty $body:block) => {
 		$(#[$attribute])*
 		#[unsafe(no_mangle)]

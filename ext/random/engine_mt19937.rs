@@ -159,7 +159,7 @@ pub fn seed32(state: &mut Mt19937, seed: u32) {
 /* SAFETY: The state consists of integers and ALGO is defined for it below. */
 unsafe impl Algo for Mt19937 {
 	const ALGO: &'static php_random_algo = &php_random_algo_mt19937;
-	fn generate(&mut self) -> php_random_result {
+	fn generate(&mut self, _php: Php) -> php_random_result {
 		if self.count >= N as u32 {
 			mt19937_reload(self);
 		}
@@ -178,9 +178,9 @@ unsafe impl Algo for Mt19937 {
 }
 
 impl SerializableAlgo for Mt19937 {
-	fn serialize(&self, data: &mut ZArrMut) {
+	fn serialize(&self, php: Php, data: &mut ZArrMut) {
 		for word in &self.state {
-			data.push(bin2hex_le(word));
+			data.push(bin2hex_le(php, word));
 		}
 		data.push(self.count as zend_long);
 		data.push(self.mode as zend_long);
@@ -223,7 +223,7 @@ pub fn seed_default(state: &mut Mt19937) {
 
 /* {{{ Random\Engine\Mt19937::__construct() */
 php_method! {
-	fn zim_Random_Engine_Mt19937___construct(this: EngineThis<Mt19937>, args: Args) -> () {
+	fn zim_Random_Engine_Mt19937___construct(this: EngineThis<Mt19937>, php: Php, args: Args) -> () {
 		let mut args = args.parse(0..=2)?;
 		let seed: Option<zend_long> = args.optional(None)?;
 		let mode: zend_long = args.optional(MT_RAND_MT19937 as zend_long)?;
@@ -234,10 +234,10 @@ php_method! {
 			MODE_MT19937 => MT_RAND_MT19937,
 			MODE_PHP => {
 				/* Might run userland code, thus needs to happen before obtaining the state. */
-				deprecated(c"The MT_RAND_PHP variant of Mt19937 is deprecated");
+				deprecated(php, c"The MT_RAND_PHP variant of Mt19937 is deprecated");
 				MT_RAND_PHP
 			}
-			_ => return Err(argument_value_error(2, c"must be either MT_RAND_MT19937 or MT_RAND_PHP")),
+			_ => return Err(argument_value_error(php, 2, c"must be either MT_RAND_MT19937 or MT_RAND_PHP")),
 		};
 
 		let state = this.state();
@@ -246,7 +246,7 @@ php_method! {
 		let seed = match seed {
 			Some(seed) => seed,
 			/* MT19937 has a very large state, uses CSPRNG for seeding only */
-			None => csprng::seed()?,
+			None => csprng::seed(php)?,
 		};
 
 		seed32(state, seed as u32);
@@ -258,29 +258,29 @@ php_method! {
 
 /* {{{ Random\Engine\Mt19937::generate() */
 php_method! {
-	fn zim_Random_Engine_Mt19937_generate(this: AnyEngineThis, args: Args) -> ZString {
+	fn zim_Random_Engine_Mt19937_generate(this: AnyEngineThis, php: Php, args: Args) -> ZString {
 		args.none()?;
 
 		let generated = this.engine().generate()?;
 
 		/* Endianness safe copy */
-		Ok(ZStringBuilder::from_bytes(&generated.result.to_le_bytes()[..generated.size]).finish())
+		Ok(ZString::from_bytes(php, &generated.result.to_le_bytes()[..generated.size]))
 	}
 }
 /* }}} */
 
 /* {{{ Random\Engine\Mt19937::__serialize() */
 php_method! {
-	fn zim_Random_Engine_Mt19937___serialize(this: AnyEngineThis, args: Args) -> ZArray {
+	fn zim_Random_Engine_Mt19937___serialize(this: AnyEngineThis, php: Php, args: Args) -> ZArray {
 		args.none()?;
 
-		let mut retval = ZArray::new();
+		let mut retval = ZArray::new(php);
 
 		/* members */
 		retval.as_mut().push(ZVal::empty_array());
 
 		/* state */
-		retval.as_mut().push(this.engine().serialize()?);
+		retval.as_mut().push(this.engine().serialize(php)?);
 
 		Ok(retval)
 	}
@@ -289,7 +289,7 @@ php_method! {
 
 /* {{{ Random\Engine\Mt19937::__unserialize() */
 php_method! {
-	fn zim_Random_Engine_Mt19937___unserialize(this: AnyEngineThis, args: Args) -> () {
+	fn zim_Random_Engine_Mt19937___unserialize(this: AnyEngineThis, php: Php, args: Args) -> () {
 		let mut args = args.parse(1..=1)?;
 		let d: ZArr = args.required()?;
 
@@ -306,21 +306,21 @@ php_method! {
 			this.engine().unserialize(d.get_array(1)?)
 		};
 
-		load().ok_or_else(|| this.throw_invalid_serialization_data())
+		load().ok_or_else(|| this.throw_invalid_serialization_data(php))
 	}
 }
 /* }}} */
 
 /* {{{ Random\Engine\Mt19937::__debugInfo() */
 php_method! {
-	fn zim_Random_Engine_Mt19937___debugInfo(this: AnyEngineThis, args: Args) -> ZArray {
+	fn zim_Random_Engine_Mt19937___debugInfo(this: AnyEngineThis, php: Php, args: Args) -> ZArray {
 		args.none()?;
 
-		let mut retval = this.std().dup_properties();
+		let mut retval = this.std().dup_properties(php);
 
 		let engine = this.engine();
 		if engine.is_serializable() {
-			retval.as_mut().add(c"__states", engine.serialize()?);
+			retval.as_mut().add(c"__states", engine.serialize(php)?);
 		}
 
 		Ok(retval)

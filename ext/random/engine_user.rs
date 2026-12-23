@@ -20,8 +20,8 @@ use zend::*;
 
 /// # Safety
 /// `object` must be an instance of the class that `method` belongs to.
-unsafe fn generate_user(object: ZObj, method: ZMethod) -> ZResult<php_random_result> {
-	let retval = unsafe { method.call(object) }?;
+unsafe fn generate_user(php: Php, object: ZObj, method: ZMethod) -> ZResult<php_random_result> {
+	let retval = unsafe { method.call(php, object) }?;
 
 	let bytes = retval
 		.deref_str()
@@ -29,7 +29,7 @@ unsafe fn generate_user(object: ZObj, method: ZMethod) -> ZResult<php_random_res
 		.as_bytes();
 
 	if bytes.is_empty() {
-		return Err(throw_error(BrokenRandomEngineError(), c"A random engine must return a non-empty string"));
+		return Err(throw_error(php, BrokenRandomEngineError(), c"A random engine must return a non-empty string"));
 	}
 
 	/* Guard for over 64-bit results */
@@ -46,7 +46,7 @@ unsafe fn generate_user(object: ZObj, method: ZMethod) -> ZResult<php_random_res
 unsafe extern "C" fn generate(state: *mut c_void) -> php_random_result {
 	let result = unsafe {
 		let s = *state.cast::<php_random_status_state_user>();
-		generate_user(ZObj::from_ptr(s.object), ZMethod::from_ptr(s.generate_method))
+		generate_user(Php::assume(), ZObj::from_ptr(s.object), ZMethod::from_ptr(s.generate_method))
 	};
 
 	result.unwrap_or(php_random_result { size: size_of::<u64>(), result: 0 })
@@ -55,7 +55,7 @@ unsafe extern "C" fn generate(state: *mut c_void) -> php_random_result {
 unsafe extern "C" fn range(state: *mut c_void, min: zend_long, max: zend_long) -> zend_long {
 	let engine = php_random_algo_with_state { algo: &raw const php_random_algo_user, state };
 
-	php_random_range(unsafe { Engine::from_raw(engine) }, min, max)
+	php_random_range(unsafe { Engine::from_raw(Php::assume(), engine) }, min, max)
 }
 
 #[unsafe(no_mangle)]

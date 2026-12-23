@@ -47,6 +47,7 @@ fn memory_usage() -> usize {
 /// Create a Vec with the given number of elements, one after the other to have it grow many
 /// times. Returns by how much this increased memory_get_usage().
 fn fill_vec<T: PartialEq>(
+	php: Php,
 	elements: zend_long,
 	fallible: bool,
 	element: impl Fn(zend_long) -> T,
@@ -56,7 +57,7 @@ fn fill_vec<T: PartialEq>(
 
 	for i in 0..elements {
 		if fallible {
-			vec.reserve_or_throw(1)?;
+			vec.reserve_or_throw(php, 1)?;
 		}
 		vec.push(element(i));
 	}
@@ -74,54 +75,54 @@ fn fill_vec<T: PartialEq>(
 struct Overaligned(zend_long);
 
 php_function! {
-	fn zend_test_rust_vec(args: Args) -> zend_long {
+	fn zend_test_rust_vec(php: Php, args: Args) -> zend_long {
 		let mut args = args.parse(1..=1)?;
 		let elements: zend_long = args.required()?;
 
-		fill_vec(elements, false, |i| i)
+		fill_vec(php, elements, false, |i| i)
 	}
 }
 
 php_function! {
 	/// The same, but stop when hitting the memory_limit.
-	fn zend_test_rust_vec_fallible(args: Args) -> zend_long {
+	fn zend_test_rust_vec_fallible(php: Php, args: Args) -> zend_long {
 		let mut args = args.parse(1..=1)?;
 		let elements: zend_long = args.required()?;
 
-		fill_vec(elements, true, |i| i)
+		fill_vec(php, elements, true, |i| i)
 	}
 }
 
 php_function! {
-	fn zend_test_rust_vec_overaligned(args: Args) -> zend_long {
+	fn zend_test_rust_vec_overaligned(php: Php, args: Args) -> zend_long {
 		let mut args = args.parse(1..=1)?;
 		let elements: zend_long = args.required()?;
 
-		fill_vec(elements, false, Overaligned)
+		fill_vec(php, elements, false, Overaligned)
 	}
 }
 
 php_function! {
-	fn zend_test_rust_vec_overaligned_fallible(args: Args) -> zend_long {
+	fn zend_test_rust_vec_overaligned_fallible(php: Php, args: Args) -> zend_long {
 		let mut args = args.parse(1..=1)?;
 		let elements: zend_long = args.required()?;
 
-		fill_vec(elements, true, Overaligned)
+		fill_vec(php, elements, true, Overaligned)
 	}
 }
 
 php_function! {
 	/// implode(',', range(0, $elements - 1)) with a separate String for each of the numbers.
-	fn zend_test_rust_string(args: Args) -> ZString {
+	fn zend_test_rust_string(php: Php, args: Args) -> ZString {
 		let mut args = args.parse(1..=1)?;
 		let elements: zend_long = args.required()?;
 
 		let mut numbers: Vec<String> = Vec::new();
-		numbers.reserve_or_throw(elements.try_into().unwrap_or(0))?;
+		numbers.reserve_or_throw(php, elements.try_into().unwrap_or(0))?;
 		numbers.extend((0..elements).map(|i| i.to_string()));
 		let result: String = numbers.join(",");
 
-		Ok(ZStringBuilder::from_bytes(result.as_bytes()).finish())
+		Ok(ZString::from_bytes(php, result.as_bytes()))
 	}
 }
 
@@ -131,12 +132,12 @@ type PersistentStrings = persistent::Vec<persistent::String>;
 php_function! {
 	/// Store the value and return everything that was stored since the start of the process
 	/// (thread for ZTS), including by previous requests.
-	fn zend_test_rust_persistent(args: Args) -> ZArray {
+	fn zend_test_rust_persistent(php: Php, args: Args) -> ZArray {
 		let mut args = args.parse(1..=1)?;
 		let value: ZStr = args.required()?;
 
 		let Ok(value) = core::str::from_utf8(value.as_bytes()) else {
-			return Err(argument_value_error(1, c"must be valid UTF-8"));
+			return Err(argument_value_error(php, 1, c"must be valid UTF-8"));
 		};
 
 		/* SAFETY: It is only accessed by this file and nothing below calls into userland. */
@@ -149,9 +150,9 @@ php_function! {
 		};
 		strings.push(value.into());
 
-		let mut result = ZArray::new();
+		let mut result = ZArray::new(php);
 		for string in strings.iter() {
-			result.as_mut().push(ZStringBuilder::from_bytes(string.as_bytes()).finish());
+			result.as_mut().push(ZString::from_bytes(php, string.as_bytes()));
 		}
 		Ok(result)
 	}

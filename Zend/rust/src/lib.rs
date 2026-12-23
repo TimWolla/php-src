@@ -32,12 +32,12 @@
 //! on memory that outlives the request and that is used by other threads. It is counted, thus
 //! `memory_limit` still applies to all of it. What is different:
 //!
-//! * Statics may contain types that allocate, for example a `Mutex<HashMap<..>>`. They must not
-//!   contain anything that belongs to the request, for example a `ZString`.
+//! * Statics may contain types that allocate, for example a `Mutex<HashMap<..>>`. The compiler
+//!   rejects anything that belongs to the request, for example a `ZString`, see `Php`.
 //! * Memory is not reclaimed at the end of the request: A skipped destructor is a real leak.
-//! * Only the thread that was started by PHP may use this crate. Other threads may use `std`, but
-//!   nothing of the engine, which includes `emalloc!()` and creating a `ZString`. The compiler does
-//!   not check this. What they allocate counts towards the `memory_limit` in NTS builds only.
+//! * Other threads cannot use the engine, because this requires a `Php`. The exception are `unsafe`
+//!   functions, for example `emalloc!()`. What other threads allocate counts towards the
+//!   `memory_limit` in NTS builds only.
 //! * `println!()` bypasses output buffering, `std::fs` bypasses `open_basedir` and stream wrappers.
 //!
 //! php-src itself does not use this feature.

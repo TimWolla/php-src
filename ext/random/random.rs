@@ -15,7 +15,7 @@
 */
 
 use crate::bindings::*;
-use crate::csprng::{self, CsprngError};
+use crate::csprng;
 use crate::engine_mt19937::{seed_default, seed32};
 use crate::engine_secure::Secure;
 use crate::php_random::*;
@@ -66,9 +66,9 @@ static mut random_engine_secure_object_handlers: zend_object_handlers = unsafe {
 static mut random_randomizer_object_handlers: zend_object_handlers = unsafe { zeroed() };
 
 #[cold]
-pub fn throw_range_attempts_exceeded() -> Thrown {
+pub fn throw_range_attempts_exceeded(php: Php) -> Thrown {
 	unsafe { zend_throw_error(random_ce_Random_BrokenRandomEngineError, c"Failed to generate an acceptable random number in %d attempts".as_ptr(), PHP_RANDOM_RANGE_ATTEMPTS) };
-	Thrown::new()
+	Thrown::new(php)
 }
 
 /// Uniformly selects a value in [0, umax].
@@ -97,7 +97,7 @@ pub fn range32(engine: Engine, umax: u32) -> ZResult<u32> {
 		/* If the requirements cannot be met in a cycles, return fail */
 		count += 1;
 		if count > PHP_RANDOM_RANGE_ATTEMPTS {
-			return Err(throw_range_attempts_exceeded());
+			return Err(throw_range_attempts_exceeded(engine.php()));
 		}
 
 		result = engine.generate_u32()?;
@@ -132,7 +132,7 @@ pub fn range64(engine: Engine, umax: u64) -> ZResult<u64> {
 		/* If the requirements cannot be met in a cycles, return fail */
 		count += 1;
 		if count > PHP_RANDOM_RANGE_ATTEMPTS {
-			return Err(throw_range_attempts_exceeded());
+			return Err(throw_range_attempts_exceeded(engine.php()));
 		}
 
 		result = engine.generate_u64()?;
@@ -261,9 +261,9 @@ fn default_status() -> *mut php_random_status_state_mt19937 {
 /* }}} */
 
 /// php_random_default_engine()
-fn default_engine() -> Engine<'static> {
+fn default_engine(php: Php) -> Engine {
 	unsafe {
-		Engine::from_raw(php_random_algo_with_state {
+		Engine::from_raw(php, php_random_algo_with_state {
 			algo: &raw const php_random_algo_mt19937,
 			state: default_status().cast(),
 		})
@@ -275,9 +275,9 @@ static hexconvtab: [u8; 16] = *b"0123456789abcdef";
 
 /* {{{ php_random_bin2hex_le */
 /* stolen from standard/string.c */
-pub fn bin2hex(ptr: &[u8]) -> ZString {
+pub fn bin2hex<'php>(php: Php<'php>, ptr: &[u8]) -> ZString<'php> {
 	let len = ptr.len();
-	let mut str = ZStringBuilder::new(len * 2);
+	let mut str = ZStringBuilder::new(php, len * 2);
 
 	for h in 0..len {
 		/* force little endian */
@@ -369,15 +369,15 @@ fn combined_lcg() -> f64 {
 /* }}} */
 
 /* {{{ php_mt_rand */
-fn mt_rand() -> u32 {
+fn mt_rand(php: Php) -> u32 {
 	/* Mt19937 never throws. */
-	default_engine().generate().map_or(0, |result| result.result as u32)
+	default_engine(php).generate().map_or(0, |result| result.result as u32)
 }
 /* }}} */
 
 /* {{{ php_mt_rand_range */
-fn mt_rand_range(min: zend_long, max: zend_long) -> zend_long {
-	range(default_engine(), min, max)
+fn mt_rand_range(php: Php, min: zend_long, max: zend_long) -> zend_long {
+	range(default_engine(php), min, max)
 }
 /* }}} */
 
@@ -391,12 +391,12 @@ pub fn range_badscaling(r: u64, min: zend_long, max: zend_long) -> zend_long {
 
 /* {{{ php_mt_rand_common
  * rand() allows min > max, mt_rand does not */
-fn mt_rand_common(min: zend_long, max: zend_long) -> zend_long {
-	if default_engine().legacy_mt19937().is_none() {
-		return mt_rand_range(min, max);
+fn mt_rand_common(php: Php, min: zend_long, max: zend_long) -> zend_long {
+	if default_engine(php).legacy_mt19937().is_none() {
+		return mt_rand_range(php, min, max);
 	}
 
-	range_badscaling((mt_rand() >> 1) as u64, min, max)
+	range_badscaling((mt_rand(php) >> 1) as u64, min, max)
 }
 /* }}} */
 
@@ -412,7 +412,7 @@ php_function! {
 
 /* {{{ Seeds Mersenne Twister random number generator */
 php_function! {
-	fn zif_mt_srand(args: Args) -> () {
+	fn zif_mt_srand(php: Php, args: Args) -> () {
 		let mut args = args.parse(0..=2)?;
 		let seed: Option<zend_long> = args.optional(None)?;
 		let mode: zend_long = args.optional(MT_RAND_MT19937 as zend_long)?;
@@ -422,7 +422,7 @@ php_function! {
 			MODE_PHP => {
 				unsafe { (*globals()).mt19937.mode = MT_RAND_PHP };
 				/* Might run userland code. */
-				deprecated(c"The MT_RAND_PHP variant of Mt19937 is deprecated");
+				deprecated(php, c"The MT_RAND_PHP variant of Mt19937 is deprecated");
 			}
 			_ => {
 				unsafe { (*globals()).mt19937.mode = MT_RAND_MT19937 };
@@ -445,10 +445,10 @@ php_function! {
 
 /* {{{ Returns a random number from Mersenne Twister */
 php_function! {
-	fn zif_mt_rand(args: Args) -> zend_long {
+	fn zif_mt_rand(php: Php, args: Args) -> zend_long {
 		if args.len() == 0 {
 			/* genrand_int31 in mt19937ar.c performs a right shift */
-			return Ok((mt_rand() >> 1) as zend_long);
+			return Ok((mt_rand(php) >> 1) as zend_long);
 		}
 
 		let mut args = args.parse(2..=2)?;
@@ -456,10 +456,10 @@ php_function! {
 		let max: zend_long = args.required()?;
 
 		if max < min {
-			return Err(argument_value_error(2, c"must be greater than or equal to argument #1 ($min)"));
+			return Err(argument_value_error(php, 2, c"must be greater than or equal to argument #1 ($min)"));
 		}
 
-		Ok(mt_rand_common(min, max))
+		Ok(mt_rand_common(php, min, max))
 	}
 }
 /* }}} */
@@ -480,10 +480,10 @@ php_function! {
 
 /* {{{ Returns a random number from Mersenne Twister */
 php_function! {
-	fn zif_rand(args: Args) -> zend_long {
+	fn zif_rand(php: Php, args: Args) -> zend_long {
 		if args.len() == 0 {
 			/* genrand_int31 in mt19937ar.c performs a right shift */
-			return Ok((mt_rand() >> 1) as zend_long);
+			return Ok((mt_rand(php) >> 1) as zend_long);
 		}
 
 		let mut args = args.parse(2..=2)?;
@@ -491,28 +491,28 @@ php_function! {
 		let max: zend_long = args.required()?;
 
 		if max < min {
-			return Ok(mt_rand_common(max, min));
+			return Ok(mt_rand_common(php, max, min));
 		}
 
-		Ok(mt_rand_common(min, max))
+		Ok(mt_rand_common(php, min, max))
 	}
 }
 /* }}} */
 
 /* {{{ Return an arbitrary length of pseudo-random bytes as binary string */
 php_function! {
-	fn zif_random_bytes(args: Args) -> ZString {
+	fn zif_random_bytes(php: Php, args: Args) -> ZString {
 		let mut args = args.parse(1..=1)?;
 		let size: zend_long = args.required()?;
 
 		if size < 1 {
-			return Err(argument_value_error(1, c"must be greater than 0"));
+			return Err(argument_value_error(php, 1, c"must be greater than 0"));
 		}
 
-		let mut bytes = ZStringBuilder::new(size as usize);
+		let mut bytes = ZStringBuilder::new(php, size as usize);
 
 		/* SAFETY: Everything is initialized on success. */
-		unsafe { bytes.fill_with(csprng::fill) }.map_err(CsprngError::throw)?;
+		unsafe { bytes.fill_with(csprng::fill) }.map_err(|error| error.throw(php))?;
 
 		Ok(bytes.finish())
 	}
@@ -521,16 +521,16 @@ php_function! {
 
 /* {{{ Return an arbitrary pseudo-random integer */
 php_function! {
-	fn zif_random_int(args: Args) -> zend_long {
+	fn zif_random_int(php: Php, args: Args) -> zend_long {
 		let mut args = args.parse(2..=2)?;
 		let min: zend_long = args.required()?;
 		let max: zend_long = args.required()?;
 
 		if min > max {
-			return Err(argument_value_error(1, c"must be less than or equal to argument #2 ($max)"));
+			return Err(argument_value_error(php, 1, c"must be less than or equal to argument #2 ($max)"));
 		}
 
-		csprng::int(min, max).map_err(CsprngError::throw)
+		csprng::int(min, max).map_err(|error| error.throw(php))
 	}
 }
 /* }}} */
@@ -755,17 +755,17 @@ assert_matches_header!(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn php_random_range32(engine: php_random_algo_with_state, umax: u32) -> u32 {
-	range32(unsafe { Engine::from_raw(engine) }, umax).unwrap_or(0)
+	range32(unsafe { Engine::from_raw(Php::assume(), engine) }, umax).unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn php_random_range64(engine: php_random_algo_with_state, umax: u64) -> u64 {
-	range64(unsafe { Engine::from_raw(engine) }, umax).unwrap_or(0)
+	range64(unsafe { Engine::from_raw(Php::assume(), engine) }, umax).unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn php_random_range(engine: php_random_algo_with_state, min: zend_long, max: zend_long) -> zend_long {
-	range(unsafe { Engine::from_raw(engine) }, min, max)
+	range(unsafe { Engine::from_raw(Php::assume(), engine) }, min, max)
 }
 
 #[unsafe(no_mangle)]
@@ -817,7 +817,7 @@ pub unsafe extern "C" fn php_random_default_status() -> *mut c_void {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn php_random_bin2hex_le(ptr: *const c_void, len: usize) -> *mut zend_string {
-	bin2hex(unsafe { core::slice::from_raw_parts(ptr.cast(), len) }).into_raw()
+	unsafe { bin2hex(Php::assume(), core::slice::from_raw_parts(ptr.cast(), len)) }.into_raw()
 }
 
 #[unsafe(no_mangle)]
@@ -840,17 +840,17 @@ pub unsafe extern "C" fn php_mt_srand(seed: u32) {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn php_mt_rand() -> u32 {
-	mt_rand()
+	mt_rand(unsafe { Php::assume() })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn php_mt_rand_range(min: zend_long, max: zend_long) -> zend_long {
-	mt_rand_range(min, max)
+	mt_rand_range(unsafe { Php::assume() }, min, max)
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn php_mt_rand_common(min: zend_long, max: zend_long) -> zend_long {
-	mt_rand_common(min, max)
+	mt_rand_common(unsafe { Php::assume() }, min, max)
 }
 
 #[unsafe(no_mangle)]

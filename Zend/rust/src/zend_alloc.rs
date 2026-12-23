@@ -92,21 +92,21 @@ macro_rules! pefree {
 pub trait ReserveOrThrow {
 	/// Same as reserve(). The size is checked as well. The fatal error is reported already if
 	/// this fails.
-	fn reserve_or_throw(&mut self, additional: usize) -> ZResult<()>;
+	fn reserve_or_throw(&mut self, php: Php, additional: usize) -> ZResult<()>;
 }
 
 impl<T> ReserveOrThrow for Vec<T> {
 	#[inline]
-	fn reserve_or_throw(&mut self, additional: usize) -> ZResult<()> {
+	fn reserve_or_throw(&mut self, php: Php, additional: usize) -> ZResult<()> {
 		/* This always is the case for types without a size. */
 		if self.capacity() - self.len() >= additional {
 			return Ok(());
 		}
-		grow_or_throw(self, additional)
+		grow_or_throw(self, php, additional)
 	}
 }
 
-fn grow_or_throw<T>(vec: &mut Vec<T>, additional: usize) -> ZResult<()> {
+fn grow_or_throw<T>(vec: &mut Vec<T>, php: Php, additional: usize) -> ZResult<()> {
 	let capacity = vec.len().saturating_add(additional).max(vec.capacity().saturating_mul(2)).max(4);
 
 	let ptr = match Layout::array::<T>(capacity) {
@@ -122,7 +122,7 @@ fn grow_or_throw<T>(vec: &mut Vec<T>, additional: usize) -> ZResult<()> {
 		Err(_) => unsafe { zend_mm_call!(_safe_femalloc(capacity, size_of::<T>(), 0)).cast() },
 	};
 	if ptr.is_null() {
-		return Err(out_of_memory());
+		return Err(out_of_memory(php));
 	}
 
 	/* SAFETY: Same as what the Vec would have received from the global allocator, the previous
@@ -135,15 +135,15 @@ fn grow_or_throw<T>(vec: &mut Vec<T>, additional: usize) -> ZResult<()> {
 }
 
 impl ReserveOrThrow for String {
-	fn reserve_or_throw(&mut self, additional: usize) -> ZResult<()> {
+	fn reserve_or_throw(&mut self, php: Php, additional: usize) -> ZResult<()> {
 		/* SAFETY: This does not modify the contents. */
-		unsafe { self.as_mut_vec() }.reserve_or_throw(additional)
+		unsafe { self.as_mut_vec() }.reserve_or_throw(php, additional)
 	}
 }
 
 /// To be used after a fallible allocation returned null: Report the fatal error.
 #[cold]
-fn out_of_memory() -> Thrown {
+fn out_of_memory(php: Php) -> Thrown {
 	unsafe { zend_handle_delayed_oom() };
-	Thrown::new()
+	Thrown::new(php)
 }

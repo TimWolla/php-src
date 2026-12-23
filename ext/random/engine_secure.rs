@@ -14,7 +14,7 @@
 */
 
 use crate::bindings::*;
-use crate::csprng::{self, CsprngError};
+use crate::csprng;
 use crate::php_random::*;
 use zend::*;
 
@@ -25,8 +25,8 @@ pub struct Secure;
 unsafe impl Algo for Secure {
 	const ALGO: &'static php_random_algo = &php_random_algo_secure;
 
-	fn generate(&mut self) -> php_random_result {
-		let r: zend_ulong = csprng::value().map_err(CsprngError::throw).unwrap_or(0);
+	fn generate(&mut self, php: Php) -> php_random_result {
+		let r: zend_ulong = csprng::value().map_err(|error| error.throw(php)).unwrap_or(0);
 
 		php_random_result {
 			size: size_of::<zend_ulong>(),
@@ -34,8 +34,8 @@ unsafe impl Algo for Secure {
 		}
 	}
 
-	fn range(_engine: Engine, min: zend_long, max: zend_long) -> zend_long {
-		csprng::int(min, max).map_err(CsprngError::throw).unwrap_or(0)
+	fn range(engine: Engine, min: zend_long, max: zend_long) -> zend_long {
+		csprng::int(min, max).map_err(|error| error.throw(engine.php())).unwrap_or(0)
 	}
 }
 

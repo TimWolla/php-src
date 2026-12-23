@@ -50,14 +50,14 @@ fn randomizer_common_init(randomizer: &Randomizer, engine_object: ZObj) {
 
 /* {{{ Random\Randomizer::__construct() */
 php_method! {
-	fn zim_Random_Randomizer___construct(this: Randomizer, args: Args) -> () {
+	fn zim_Random_Randomizer___construct(this: Randomizer, php: Php, args: Args) -> () {
 		let mut args = args.parse(0..=1)?;
 		let param_engine: Option<EngineObject> = args.optional(None)?;
 
 		let engine = match param_engine {
-			Some(EngineObject(param_engine)) => param_engine.to_owned(),
+			Some(EngineObject(param_engine)) => param_engine.to_owned(php),
 			/* Create default RNG instance */
-			None => ZObject::new(SecureClass())?,
+			None => ZObject::new(php, SecureClass())?,
 		};
 
 		this.std().update_property(RandomizerClass(), c"engine", engine.as_ref())?;
@@ -99,51 +99,51 @@ php_method! {
  * This method uses the γ-section algorithm by Frédéric Goualard.
  */
 php_method! {
-	fn zim_Random_Randomizer_getFloat(this: Randomizer, args: Args) -> f64 {
+	fn zim_Random_Randomizer_getFloat(this: Randomizer, php: Php, args: Args) -> f64 {
 		let mut args = args.parse(2..=3)?;
 		let min: f64 = args.required()?;
 		let max: f64 = args.required()?;
 		let bounds_type = args.optional(IntervalBoundary::ClosedOpen)?;
 
 		if !min.is_finite() {
-			return Err(argument_value_error(1, c"must be finite"));
+			return Err(argument_value_error(php, 1, c"must be finite"));
 		}
 
 		if !max.is_finite() {
-			return Err(argument_value_error(2, c"must be finite"));
+			return Err(argument_value_error(php, 2, c"must be finite"));
 		}
 
 		match bounds_type {
 			IntervalBoundary::ClosedOpen => {
 				if max <= min {
-					return Err(argument_value_error(2, c"must be greater than argument #1 ($min)"));
+					return Err(argument_value_error(php, 2, c"must be greater than argument #1 ($min)"));
 				}
 
 				Ok(gammasection::closed_open(this.engine(), min, max))
 			}
 			IntervalBoundary::ClosedClosed => {
 				if max < min {
-					return Err(argument_value_error(2, c"must be greater than or equal to argument #1 ($min)"));
+					return Err(argument_value_error(php, 2, c"must be greater than or equal to argument #1 ($min)"));
 				}
 
 				Ok(gammasection::closed_closed(this.engine(), min, max))
 			}
 			IntervalBoundary::OpenClosed => {
 				if max <= min {
-					return Err(argument_value_error(2, c"must be greater than argument #1 ($min)"));
+					return Err(argument_value_error(php, 2, c"must be greater than argument #1 ($min)"));
 				}
 
 				Ok(gammasection::open_closed(this.engine(), min, max))
 			}
 			IntervalBoundary::OpenOpen => {
 				if max <= min {
-					return Err(argument_value_error(2, c"must be greater than argument #1 ($min)"));
+					return Err(argument_value_error(php, 2, c"must be greater than argument #1 ($min)"));
 				}
 
 				let result = gammasection::open_open(this.engine(), min, max);
 
 				if result.is_nan() {
-					return Err(value_error(c"The given interval is empty, there are no floats between argument #1 ($min) and argument #2 ($max)"));
+					return Err(value_error(php, c"The given interval is empty, there are no floats between argument #1 ($min) and argument #2 ($max)"));
 				}
 
 				Ok(result)
@@ -155,14 +155,14 @@ php_method! {
 
 /* {{{ Generate positive random number */
 php_method! {
-	fn zim_Random_Randomizer_nextInt(this: Randomizer, args: Args) -> zend_long {
+	fn zim_Random_Randomizer_nextInt(this: Randomizer, php: Php, args: Args) -> zend_long {
 		let engine = this.engine();
 
 		args.none()?;
 
 		let result = engine.generate()?;
 		if result.size > size_of::<zend_long>() {
-			return Err(throw_exception(RandomException(), c"Generated value exceeds size of int", 0));
+			return Err(throw_exception(php, RandomException(), c"Generated value exceeds size of int", 0));
 		}
 
 		Ok((result.result >> 1) as zend_long)
@@ -172,7 +172,7 @@ php_method! {
 
 /* {{{ Generate random number in range */
 php_method! {
-	fn zim_Random_Randomizer_getInt(this: Randomizer, args: Args) -> zend_long {
+	fn zim_Random_Randomizer_getInt(this: Randomizer, php: Php, args: Args) -> zend_long {
 		let engine = this.engine();
 
 		let mut args = args.parse(2..=2)?;
@@ -180,7 +180,7 @@ php_method! {
 		let max: zend_long = args.required()?;
 
 		if max < min {
-			return Err(argument_value_error(2, c"must be greater than or equal to argument #1 ($min)"));
+			return Err(argument_value_error(php, 2, c"must be greater than or equal to argument #1 ($min)"));
 		}
 
 		match engine.legacy_mt19937() {
@@ -193,17 +193,17 @@ php_method! {
 
 /* {{{ Generate random bytes string in ordered length */
 php_method! {
-	fn zim_Random_Randomizer_getBytes(this: Randomizer, args: Args) -> ZString {
+	fn zim_Random_Randomizer_getBytes(this: Randomizer, php: Php, args: Args) -> ZString {
 		let engine = this.engine();
 
 		let mut args = args.parse(1..=1)?;
 		let user_length: zend_long = args.required()?;
 
 		if user_length < 1 {
-			return Err(argument_value_error(1, c"must be greater than 0"));
+			return Err(argument_value_error(php, 1, c"must be greater than 0"));
 		}
 
-		let mut retval = ZStringBuilder::new(user_length as usize);
+		let mut retval = ZStringBuilder::new(php, user_length as usize);
 
 		/* Takes the place of the `goto non_64`. */
 		let mut non_64: Option<php_random_result> = None;
@@ -249,11 +249,11 @@ php_method! {
 
 /* {{{ Shuffling array */
 php_method! {
-	fn zim_Random_Randomizer_shuffleArray(this: Randomizer, args: Args) -> ZArray {
+	fn zim_Random_Randomizer_shuffleArray(this: Randomizer, php: Php, args: Args) -> ZArray {
 		let mut args = args.parse(1..=1)?;
 		let array: ZArr = args.required()?;
 
-		let mut retval = array.dup();
+		let mut retval = array.dup(php);
 		this.engine().shuffle_array(&mut retval)?;
 
 		Ok(retval)
@@ -263,15 +263,15 @@ php_method! {
 
 /* {{{ Shuffling binary */
 php_method! {
-	fn zim_Random_Randomizer_shuffleBytes(this: Randomizer, args: Args) -> ZString {
+	fn zim_Random_Randomizer_shuffleBytes(this: Randomizer, php: Php, args: Args) -> ZString {
 		let mut args = args.parse(1..=1)?;
 		let bytes: ZStr = args.required()?;
 
 		if bytes.as_bytes().len() < 2 {
-			return Ok(bytes.to_owned());
+			return Ok(bytes.to_owned(php));
 		}
 
-		let mut retval = ZStringBuilder::from_bytes(bytes.as_bytes());
+		let mut retval = ZStringBuilder::from_bytes(php, bytes.as_bytes());
 		this.engine().shuffle_bytes(retval.as_bytes_mut())?;
 
 		Ok(retval.finish())
@@ -281,16 +281,16 @@ php_method! {
 
 /* {{{ Pick keys */
 php_method! {
-	fn zim_Random_Randomizer_pickArrayKeys(this: Randomizer, args: Args) -> ZVal {
+	fn zim_Random_Randomizer_pickArrayKeys(this: Randomizer, php: Php, args: Args) -> ZVal {
 		let mut args = args.parse(2..=2)?;
 		let input: ZArr = args.required()?;
 		let num_req: zend_long = args.required()?;
 
-		let mut retval = this.engine().pick_array_keys(input, num_req)?;
+		let mut retval = this.engine().pick_array_keys(php, input, num_req)?;
 
 		/* Keep compatibility, But the result is always an array */
 		if !retval.is_array() {
-			let mut array = ZArray::new();
+			let mut array = ZArray::new(php);
 			array.as_mut().push(retval);
 			retval = array.into();
 		}
@@ -302,7 +302,7 @@ php_method! {
 
 /* {{{ Get Random Bytes for String */
 php_method! {
-	fn zim_Random_Randomizer_getBytesFromString(this: Randomizer, args: Args) -> ZString {
+	fn zim_Random_Randomizer_getBytesFromString(this: Randomizer, php: Php, args: Args) -> ZString {
 		let engine = this.engine();
 
 		let mut args = args.parse(2..=2)?;
@@ -312,17 +312,17 @@ php_method! {
 		let source = source.as_bytes();
 
 		if source.is_empty() {
-			return Err(argument_must_not_be_empty_error(1));
+			return Err(argument_must_not_be_empty_error(php, 1));
 		}
 
 		/* C calculates this before the check above, relying on the wrap around of size_t. */
 		let max_offset = source.len() - 1;
 
 		if user_length < 1 {
-			return Err(argument_value_error(2, c"must be greater than 0"));
+			return Err(argument_value_error(php, 2, c"must be greater than 0"));
 		}
 
-		let mut retval = ZStringBuilder::new(user_length as usize);
+		let mut retval = ZStringBuilder::new(php, user_length as usize);
 
 		if max_offset > 0xff {
 			while retval.remaining() > 0 {
@@ -354,7 +354,7 @@ php_method! {
 					if offset > max_offset {
 						failures += 1;
 						if failures > PHP_RANDOM_RANGE_ATTEMPTS {
-							return Err(throw_range_attempts_exceeded());
+							return Err(throw_range_attempts_exceeded(php));
 						}
 
 						continue;
@@ -377,11 +377,11 @@ php_method! {
 
 /* {{{ Random\Randomizer::__serialize() */
 php_method! {
-	fn zim_Random_Randomizer___serialize(this: Randomizer, args: Args) -> ZArray {
+	fn zim_Random_Randomizer___serialize(this: Randomizer, php: Php, args: Args) -> ZArray {
 		args.none()?;
 
-		let mut retval = ZArray::new();
-		retval.as_mut().push(this.std().dup_properties());
+		let mut retval = ZArray::new(php);
+		retval.as_mut().push(this.std().dup_properties(php));
 
 		Ok(retval)
 	}
@@ -390,7 +390,7 @@ php_method! {
 
 /* {{{ Random\Randomizer::__unserialize() */
 php_method! {
-	fn zim_Random_Randomizer___unserialize(this: Randomizer, args: Args) -> () {
+	fn zim_Random_Randomizer___unserialize(this: Randomizer, php: Php, args: Args) -> () {
 		let mut args = args.parse(1..=1)?;
 		let d: ZArr = args.required()?;
 
@@ -403,11 +403,11 @@ php_method! {
 			this.std().load_properties(d.get_array(0)?).ok()?;
 
 			/* C does not perform this check and crashes if the engine is missing. */
-			this.std().read_property_object(RandomizerClass(), c"engine")
+			this.std().read_property_object(php, RandomizerClass(), c"engine")
 		};
 
 		let engine = load().ok_or_else(|| {
-			throw_exception(ClassEntry::Exception(), c"Invalid serialization data for Random\\Randomizer object", 0)
+			throw_exception(php, ClassEntry::Exception(), c"Invalid serialization data for Random\\Randomizer object", 0)
 		})?;
 		randomizer_common_init(&this, engine.as_ref());
 

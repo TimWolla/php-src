@@ -20,7 +20,7 @@
 use crate::bindings::{self, php_random_algo_with_state};
 use crate::php_random::Engine;
 use crate::random::range64;
-use zend::assert_matches_header;
+use zend::{Php, assert_matches_header};
 
 /* This file implements the γ-section algorithm as published in:
  *
@@ -169,7 +169,7 @@ macro_rules! export {
 	($($name:ident => $function:ident),* $(,)?) => { $(
 		#[unsafe(no_mangle)]
 		pub unsafe extern "C" fn $name(engine: php_random_algo_with_state, min: f64, max: f64) -> f64 {
-			$function(unsafe { Engine::from_raw(engine) }, min, max)
+			$function(unsafe { Engine::from_raw(Php::assume(), engine) }, min, max)
 		}
 	)* };
 }

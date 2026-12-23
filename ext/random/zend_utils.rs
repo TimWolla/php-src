@@ -15,8 +15,7 @@
 
 use crate::bindings::*;
 use crate::csprng;
-use crate::engine_xoshiro256starstar::seed256;
-use crate::php_random::Algo;
+use crate::engine_xoshiro256starstar::{generate_state, seed256};
 use crate::random::generate_fallback_seed_ex;
 use core::ffi::c_void;
 use core::mem::MaybeUninit;
@@ -26,7 +25,8 @@ const _: () = assert!(
 	size_of::<zend_random_bytes_insecure_state>() >= size_of::<php_random_bytes_insecure_state_for_zend>()
 );
 
-/* This is called by ZendMM and must not allocate. */
+/* This is called by ZendMM and must not allocate. There might not be a request yet, thus this
+ * cannot use anything that requires a `Php`. */
 fn bytes_insecure(state: &mut php_random_bytes_insecure_state_for_zend, bytes: &mut [MaybeUninit<u8>]) {
 	if !state.initialized {
 		let mut t: [u64; 4];
@@ -61,9 +61,8 @@ fn bytes_insecure(state: &mut php_random_bytes_insecure_state_for_zend, bytes: &
 	}
 
 	for chunk in bytes.chunks_mut(8) {
-		let result = state.xoshiro256starstar_state.generate();
-		debug_assert!(result.size == 8 && size_of_val(&result.result) == 8);
-		for (dest, byte) in chunk.iter_mut().zip(result.result.to_ne_bytes()) {
+		let result = generate_state(&mut state.xoshiro256starstar_state);
+		for (dest, byte) in chunk.iter_mut().zip(result.to_ne_bytes()) {
 			dest.write(byte);
 		}
 	}
