@@ -196,15 +196,17 @@ impl SerializableAlgo for Mt19937 {
 			hex2bin_le(data.get_str(i)?, word)?;
 		}
 
-		self.count = data.get_long(N as zend_ulong)? as u32;
-		if self.count > N as u32 {
+		let count = data.get_long(N as zend_ulong)?;
+		if !(0..=N as zend_long).contains(&count) {
 			return None;
 		}
+		self.count = count as u32;
 
-		self.mode = data.get_long(N as zend_ulong + 1)? as php_random_mt19937_mode;
-		if self.mode != MT_RAND_MT19937 && self.mode != MT_RAND_PHP {
+		let mode = data.get_long(N as zend_ulong + 1)?;
+		if mode != MT_RAND_MT19937 as zend_long && mode != MT_RAND_PHP as zend_long {
 			return None;
 		}
+		self.mode = mode as php_random_mt19937_mode;
 
 		Some(())
 	}
